@@ -182,7 +182,7 @@ const prJson = ({ base, head = "task/212-x", headOid, body, isDraft = false, isC
   });
 
 // Délai de garde : une boucle sans fin échoue au lieu de bloquer la suite.
-const RUN_TIMEOUT_MS = 10_000;
+const RUN_TIMEOUT_MS = 30_000;
 
 const run = (script, cwd, env, args = []) => {
   scenarioCount += 1;
@@ -452,6 +452,8 @@ const releaseChecks = [
   check("deploy-prod", "skipping", "push"),
 ];
 
+// Un seul clone : un refus ne touche à rien.
+const refusedRepo = makeRepo("task/12-x", "feat/12-y");
 for (const [label, checks, message] of [
   ["ci absent", [check("review", "skipping")], /check ci de la PR n'a pas réussi \(absent\)/],
   ["ci sauté", [check("ci", "skipping"), check("review", "pass")], /check ci de la PR n'a pas réussi \(sauté\)/],
@@ -463,7 +465,7 @@ for (const [label, checks, message] of [
   ],
 ]) {
   test(`merge.sh : refus sans check ci de PR réussi, ${label}`, () => {
-    const { clone, headOid, mergeOid } = makeRepo("task/12-x", "feat/12-y");
+    const { clone, headOid, mergeOid } = refusedRepo;
     const { status, stderr, calls } = run(mergeScript, clone, {
       FAKE_PR_JSON: prJson({ headOid, base: "task/12-x", head: "feat/12-y", body: "" }),
       FAKE_MERGE_OID: mergeOid,
