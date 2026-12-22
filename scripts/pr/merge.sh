@@ -15,7 +15,8 @@
 #   seulement (contenu identique), jamais de --force ;
 # - vers une branche de ticket task/* : squash, branche supprimée (PR
 #   intermédiaire feat/N-… → task/N-…), sans toucher à develop.
-# Refuse si un check n'est pas vert, si `ci` n'a pas tourné, si la PR vient
+# Refuse si un check n'est pas vert, si `ci` n'a pas réussi pour la PR
+# (événement pull_request ; celui du push ne suffit pas), si la PR vient
 # d'un fork, est en brouillon ou en conflit, ou si son commit de tête est
 # inconnu. Ce commit, lu avant les checks, est passé à gh pr merge
 # (--match-head-commit) : un push survenu entre-temps fait refuser le merge.
@@ -72,12 +73,19 @@ title="$(jq -r .title <<<"$info")"
 [[ "$(jq -r .isDraft <<<"$info")" == "false" ]] || { echo "PR #$pr est en brouillon" >&2; exit 1; }
 [[ "$(jq -r .mergeable <<<"$info")" == "MERGEABLE" ]] || { echo "PR #$pr n'est pas mergeable ($(jq -r .mergeStateStatus <<<"$info"))" >&2; exit 1; }
 [[ -n "$head_oid" ]] || { echo "PR #$pr : commit de tête inconnu (headRefOid absent), merge impossible à lier au commit vérifié" >&2; exit 1; }
-checks="$(gh pr checks "$pr" --repo "$repo" --json name,bucket)"
+checks="$(gh pr checks "$pr" --repo "$repo" --json name,bucket,event)"
 jq -e 'length > 0 and all(.bucket=="pass" or .bucket=="skipping")' <<<"$checks" >/dev/null \
   || { echo "PR #$pr : checks non verts :" >&2; jq -r '.[] | select(.bucket!="pass" and .bucket!="skipping") | "  \(.name): \(.bucket)"' <<<"$checks" >&2; exit 1; }
-# Un check sauté compte comme vert ci-dessus : ci, lui, doit avoir tourné.
-jq -e 'any(.name=="ci" and .bucket=="pass")' <<<"$checks" >/dev/null \
-  || { echo "PR #$pr : le check ci n'a pas réussi (absent ou sauté)" >&2; exit 1; }
+# Un check sauté compte comme vert ci-dessus : ci, lui, doit avoir tourné,
+# et pour la PR. Celui du push ne teste pas la fusion avec la base et peut
+# être vert avant que les checks de la PR n'existent.
+ci_failure="$(jq -r 'map(select(.name=="ci")) as $ci
+  | ($ci | map(select(.event=="pull_request"))) as $pr_ci
+  | if ($pr_ci | any(.bucket=="pass")) then empty
+    elif ($pr_ci | length) > 0 then "sauté"
+    elif ($ci | length) > 0 then "absent : seul le ci du push existe"
+    else "absent" end' <<<"$checks")"
+[[ -z "$ci_failure" ]] || { echo "PR #$pr : le check ci de la PR n'a pas réussi ($ci_failure)" >&2; exit 1; }
 # Tickets cités par « Closes #N » : décident, vers develop, de la
 # suppression de la branche de tête et des tickets à fermer.
 closing="$(closing_issue_numbers "$(jq -r '.body // ""' <<<"$info")")"
