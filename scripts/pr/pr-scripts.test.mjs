@@ -351,6 +351,25 @@ for (const { head, body } of deletedBranchCases) {
   });
 }
 
+// Remise à jour de develop depuis main : un squash laisserait develop en
+// retard sur main, et main ne se supprime jamais, « Closes #N » ou non.
+for (const body of ["Closes #212", ""]) {
+  test(`merge.sh, main vers develop, corps « ${body} » : commit de merge, main conservée`, () => {
+    const { clone, headOid, mergeOid } = makeRepo("develop", "main");
+    const { status, stdout, stderr, calls } = run(mergeScript, clone, {
+      FAKE_PR_JSON: prJson({ headOid, base: "develop", head: "main", body }),
+      FAKE_MERGE_OID: mergeOid,
+    });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(callsOf(calls, "pr", "merge"), [
+      ["pr", "merge", PR_NUMBER, "--repo", REPO, "--match-head-commit", headOid, "--merge"],
+    ]);
+    assert.equal(git(clone, "rev-parse", "refs/heads/main"), headOid);
+    assert.equal(git(clone, "ls-remote", "origin", "refs/heads/main").split("\t")[0], headOid);
+    assert.doesNotMatch(stdout, /livraison partielle/);
+  });
+}
+
 test("merge.sh, base main : commit de merge, sans --delete-branch", () => {
   const { clone, headOid, mergeOid } = makeRepo("main", "release-x");
   const { status, stderr, calls } = run(mergeScript, clone, {
