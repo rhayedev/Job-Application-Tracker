@@ -463,10 +463,10 @@ Pas d'authentification, pas de gestion de rôles — hors scope MVP (décidé en
 
 Deux workflows séparés, avec des runners différents et des déclencheurs différents — c'est la décision de sécurité la plus importante de cette section.
 
-| Workflow     | Déclencheur                                           | Runner                          | Rôle                                                             |
-| ------------ | ----------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------- |
-| `ci.yml`     | `push` (toutes branches) + `pull_request` vers `main` | GitHub-hosted (`ubuntu-latest`) | Lint, format, typecheck, tests, audit, build                     |
-| `deploy.yml` | `push` sur `main` (prod) ou `develop` (dev)           | **Self-hosted** (home server)   | Build des images Docker et déploiement, un job par environnement |
+| Workflow     | Déclencheur                                                                   | Runner                          | Rôle                                                             |
+| ------------ | ----------------------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------- |
+| `ci.yml`     | `push` (toutes branches) + `pull_request` vers `main`, `develop` et `task/**` | GitHub-hosted (`ubuntu-latest`) | Lint, format, typecheck, tests, audit, build                     |
+| `deploy.yml` | `push` sur `main` (prod) ou `develop` (dev)                                   | **Self-hosted** (home server)   | Build des images Docker et déploiement, un job par environnement |
 
 Deux relectures consultatives par Claude s'y ajoutent sur les PR du dépôt, jamais celles d'un fork, sur `ubuntu-latest` : `claude-code-review.yml` et `security-review.yml` (`docs/suivi-des-taches.md`).
 

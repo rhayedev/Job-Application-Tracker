@@ -14,7 +14,7 @@ Tes erreurs touchent des secrets (jeton Claude, MongoDB, Cloudflare) et des mach
 
 ## Règles
 
-- Jamais de valeur de secret en dur : toujours `secrets.*`, jamais dans un fichier, un commit ou un journal. Permissions `GITHUB_TOKEN` minimales par job. Actions épinglées à une majeure publiée. Jamais de code venant d'un fork sur un runner self-hosted (`head.repo.full_name == github.repository`).
+- Jamais de valeur de secret en dur : toujours `secrets.*`, jamais dans un fichier, un commit ou un journal. Permissions `GITHUB_TOKEN` minimales par job. Actions épinglées à une majeure publiée, sauf une action qui reçoit un secret (`claude-code-action`) : épinglée par SHA, version en commentaire. Jamais de code venant d'un fork sur un runner self-hosted (`head.repo.full_name == github.repository`).
 - **Dépôt public : un runner self-hosted ne se déclenche jamais sur `pull_request`** (`docs/job-tracker-architecture.md` § 13). Tout job de PR tourne sur `ubuntu-latest`. Jamais de `pull_request_target`.
 - `runs-on` d'un déploiement porte toujours son environnement : `[self-hosted, dev]` ou `[self-hosted, prod]`, sinon un runner prend le job de l'autre.
 - Un merge dans `develop` déploie en dev, un merge dans `main` déploie en production : dis dans le compte rendu ce que ton changement redémarre.
