@@ -3,7 +3,7 @@ name: CI
 on:
   push:
   pull_request:
-    branches: [main]
+    branches: [main, develop, "task/**"]
 
 jobs:
   ci:
@@ -32,6 +32,9 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+
+      - name: Test scripts (architecture boundaries, PR scripts)
+        run: pnpm test:scripts
 
       - name: Install Playwright browser (Storybook + e2e tests)
         run: pnpm --filter @job-tracker/web-next exec playwright install --with-deps chromium
