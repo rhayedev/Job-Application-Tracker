@@ -468,7 +468,9 @@ Deux workflows séparés, avec des runners différents et des déclencheurs diff
 | `ci.yml`     | `push` (toutes branches) + `pull_request` vers `main` | GitHub-hosted (`ubuntu-latest`) | Lint, format, typecheck, tests, audit, build                     |
 | `deploy.yml` | `push` sur `main` (prod) ou `develop` (dev)           | **Self-hosted** (home server)   | Build des images Docker et déploiement, un job par environnement |
 
-**Règle de sécurité non négociable** : le runner self-hosted ne se déclenche jamais sur `pull_request`. Un repo public avec un runner self-hosted exposé aux PR permettrait à n'importe qui d'exécuter du code sur le réseau domestique via une PR malveillante. Le déploiement se déclenche uniquement après un `push` direct sur `main` ou `develop` — donc après qu'une PR a déjà été relue et mergée.
+Deux relectures consultatives par Claude s'y ajoutent sur les PR du dépôt, jamais celles d'un fork, sur `ubuntu-latest` : `claude-code-review.yml` et `security-review.yml` (`docs/suivi-des-taches.md`).
+
+**Règle de sécurité non négociable** : le runner self-hosted ne se déclenche jamais sur `pull_request`. Un repo public avec un runner self-hosted exposé aux PR permettrait à n'importe qui d'exécuter du code sur le réseau domestique via une PR malveillante. **Cette règle ne suffit pas seule** : GitHub exécute les workflows tels que la PR les modifie, donc une PR de fork peut ajouter un job qui vise le runner. Contre un fork, la barrière est l'approbation des runs (Settings → Actions → General), réglée sur « tous les contributeurs externes » : ne jamais approuver un run sans avoir lu le diff de `.github/workflows/`. Elle ne couvre pas un compte qui a le droit d'écriture : il pousse une branche et atteint le runner directement, ce droit se donne donc en connaissance de cause. Le déploiement se déclenche uniquement après un `push` direct sur `main` ou `develop` — donc après qu'une PR a déjà été relue et mergée.
 
 **Toute contribution passe par une PR** : `main` est protégée côté GitHub (PR obligatoire, `ci.yml` doit être vert avant de merger, push direct bloqué). Pas d'exigence de review approuvée — le repo est solo.
 
@@ -490,7 +492,7 @@ Les deux environnements tournent sur le **même home server**, isolés l'un de l
 3. Lint : `pnpm lint` (ESLint)
 4. Format : `pnpm format:check` (Prettier, échoue si non formaté)
 5. Typecheck : `pnpm typecheck` (`pnpm -r --if-present run typecheck`, `tsc --noEmit` par package)
-6. Tests : `pnpm test`
+6. Tests : `pnpm test`, et `pnpm test:scripts` (frontière hexagonale, scripts de PR)
 7. Audit sécurité : `pnpm audit --audit-level=high` (cf. section 10)
 8. Build : `pnpm build` (`pnpm -r --if-present run build`)
 

@@ -62,7 +62,7 @@ apps/
 
 ## CI/CD
 
-Toute contribution passe par une PR vers `main` (push direct bloqué, `ci.yml` doit être vert). Deux environnements déployés sur le home server, chacun avec sa propre base MongoDB isolée :
+Le travail passe par une PR vers `develop`, puis une release vers `main` (push direct bloqué, `ci.yml` doit être vert), détail dans [`docs/suivi-des-taches.md`](docs/suivi-des-taches.md). Deux environnements déployés sur le home server, chacun avec sa propre base MongoDB isolée :
 
 |          | Branche   | web-next                                   | api-nest                                  | web-angular                              |
 | -------- | --------- | ------------------------------------------ | ----------------------------------------- | ---------------------------------------- |

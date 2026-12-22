@@ -1,0 +1,669 @@
+// Tests à blanc de scripts/pr/merge.sh, scripts/pr/ready.sh et de
+// scripts/pr/lib/closing-issues.sh, lancés par
+// `pnpm test:scripts`. Jamais le vrai gh ni le dépôt : un faux `gh`
+// en tête du PATH journalise ses arguments (séparateurs ASCII US/RS) et
+// rend des réponses canoniques ; merge.sh tourne dans un clone jetable d'un
+// dépôt nu local (git fetch, worktree, rev-parse réels). Tout vit dans un
+// répertoire mktemp supprimé à la fin.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
+import { after, test } from "node:test";
+import { URL, fileURLToPath } from "node:url";
+
+const mergeScript = fileURLToPath(new URL("./merge.sh", import.meta.url));
+const readyScript = fileURLToPath(new URL("./ready.sh", import.meta.url));
+const newTaskScript = fileURLToPath(new URL("./new-task.sh", import.meta.url));
+const releaseScript = fileURLToPath(new URL("./release.sh", import.meta.url));
+const waitScript = fileURLToPath(new URL("./wait-checks.sh", import.meta.url));
+const closingLib = fileURLToPath(new URL("./lib/closing-issues.sh", import.meta.url));
+
+const REPO = "rhayedev/Job-Application-Tracker";
+const PR_NUMBER = "240";
+const PR_TITLE = "Fermeture des tickets au merge";
+const ARG_SEPARATOR = "\x1f";
+const CALL_SEPARATOR = "\x1e";
+const issueUrl = (number) => `https://github.com/${REPO}/issues/${number}`;
+
+const root = mkdtempSync(join(tmpdir(), "job-tracker-pr-scripts-"));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+// Faux gh. Réglages par variables d'environnement :
+// FAKE_PR_JSON (gh pr view), FAKE_MERGE_OID (gh pr view --json mergeCommit),
+// FAKE_ITEMS_JSON (gh project item-list), FAKE_FAIL (« issue-close
+// project-item-list » : sous-commandes en échec), FAKE_PULLS (numéros qui
+// sont des PR), FAKE_CLOSED (issues déjà fermées), FAKE_LABELS (labels des
+// issues, « numéro:label,label » séparés par des espaces ; aucun par défaut).
+const fakeBin = join(root, "bin");
+mkdirSync(fakeBin, { recursive: true });
+const fakeGh = join(fakeBin, "gh");
+writeFileSync(
+  fakeGh,
+  `#!/usr/bin/env bash
+set -euo pipefail
+{ printf '%s\\x1f' "$@"; printf '\\x1e'; } >>"$FAKE_GH_LOG"
+key="$1-\${2:-}"
+default_checks='[{"name":"ci","bucket":"pass"}]'
+if [[ " \${FAKE_FAIL:-} " == *" $key "* ]]; then
+  case "$1" in
+    project) echo "error: your authentication token is missing required scopes [project read:project]" >&2 ;;
+    *) echo "HTTP 403: Resource not accessible by integration" >&2 ;;
+  esac
+  exit 1
+fi
+case "$key" in
+  repo-view) echo "${REPO}" ;;
+  pr-view)
+    if [[ " $* " == *" mergeCommit "* ]]; then
+      jq -cn --arg oid "$FAKE_MERGE_OID" '{mergeCommit: {oid: $oid}}'
+    else
+      printf '%s\\n' "$FAKE_PR_JSON"
+    fi ;;
+  pr-checks) printf '%s\\n' "\${FAKE_CHECKS:-$default_checks}" ;;
+  pr-list)
+    filter=.
+    while (($#)); do [[ "$1" == --jq ]] && filter="$2"; shift; done
+    jq -r "$filter" <<<"\${FAKE_PR_LIST:-[]}" ;;
+  api-*/annotations) printf '%s\\n' "\${FAKE_ANNOTATIONS:-[]}" | jq -r "$4" ;;
+  api-*) ;;
+  pr-create|pr-edit) ;;
+  pr-merge|pr-ready|issue-close|project-item-edit) ;;
+  issue-view)
+    kind=issues state=OPEN
+    [[ " \${FAKE_PULLS:-} " == *" $3 "* ]] && kind=pull
+    [[ " \${FAKE_CLOSED:-} " == *" $3 "* ]] && state=CLOSED
+    labels='[]'
+    for entry in \${FAKE_LABELS:-}; do
+      [[ "\${entry%%:*}" == "$3" ]] && labels="$(jq -cn --arg l "\${entry#*:}" '$l | split(",") | map({name: .})')"
+    done
+    jq -cn --arg url "https://github.com/${REPO}/$kind/$3" --arg state "$state" --arg title "Titre du ticket $3" --argjson labels "$labels" \
+      '{url: $url, state: $state, title: $title, labels: $labels}' ;;
+  project-item-list) printf '%s\\n' "$FAKE_ITEMS_JSON" ;;
+  project-item-add) echo '{"id":"PVTI_added"}' ;;
+  project-field-list)
+    echo '{"fields":[{"id":"PVTSSF_status","name":"Status","options":[{"id":"opt_backlog","name":"Backlog"},{"id":"opt_progress","name":"En cours"},{"id":"opt_review","name":"En relecture"},{"id":"opt_done","name":"Fait"}]}]}' ;;
+  project-view) echo "PVT_project" ;;
+  *) echo "faux gh : appel inattendu $*" >&2; exit 99 ;;
+esac
+`,
+);
+chmodSync(fakeGh, 0o755);
+
+// Git isolé de la configuration de l'utilisateur (signature, hooks…).
+const emptyGitConfig = join(root, "gitconfig");
+writeFileSync(emptyGitConfig, "");
+const baseEnv = {
+  ...process.env,
+  PATH: `${fakeBin}:${process.env.PATH}`,
+  GIT_CONFIG_GLOBAL: emptyGitConfig,
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "Test",
+  GIT_AUTHOR_EMAIL: "test@example.invalid",
+  GIT_COMMITTER_NAME: "Test",
+  GIT_COMMITTER_EMAIL: "test@example.invalid",
+  FAKE_ITEMS_JSON: JSON.stringify({ items: [] }),
+};
+
+let scenarioCount = 0;
+const git = (cwd, ...args) =>
+  execFileSync("git", args, {
+    cwd,
+    env: baseEnv,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+
+// Dépôt nu (origin) avec develop, la base et la branche de la PR ; clone
+// sur la branche de la PR ; « merge distant » simulé par un commit poussé
+// sur la base, dont l'oid est rendu par le faux gh (mergeCommit).
+const makeRepo = (base, head) => {
+  scenarioCount += 1;
+  const dir = join(root, `scenario-${scenarioCount}`);
+  const origin = join(dir, "origin.git");
+  const clone = join(dir, "clone");
+  mkdirSync(dir, { recursive: true });
+  git(dir, "init", "-q", "--bare", "-b", "develop", origin);
+  git(dir, "clone", "-q", origin, clone);
+  git(clone, "commit", "-q", "--allow-empty", "-m", "initial");
+  git(clone, "push", "-q", "origin", "HEAD:refs/heads/develop");
+  if (base !== "develop") git(clone, "push", "-q", "origin", `HEAD:refs/heads/${base}`);
+  git(clone, "switch", "-q", "-c", head);
+  git(clone, "commit", "-q", "--allow-empty", "-m", "travail");
+  git(clone, "push", "-q", "origin", `HEAD:refs/heads/${head}`);
+  const tree = git(clone, "rev-parse", `origin/${base}^{tree}`);
+  const mergeOid = git(clone, "commit-tree", tree, "-p", `origin/${base}`, "-m", `${PR_TITLE} (#${PR_NUMBER})`);
+  git(clone, "push", "-q", "origin", `${mergeOid}:refs/heads/${base}`);
+  return { dir, clone, mergeOid, shortOid: git(clone, "rev-parse", "--short", mergeOid) };
+};
+
+const prJson = ({ base, head = "task/212-x", body, isDraft = false, isCrossRepository = false }) =>
+  JSON.stringify({
+    baseRefName: base,
+    headRefName: head,
+    body,
+    isDraft,
+    isCrossRepository,
+    state: "OPEN",
+    mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN",
+    title: PR_TITLE,
+  });
+
+const run = (script, cwd, env) => {
+  scenarioCount += 1;
+  const log = join(root, `gh-${scenarioCount}.log`);
+  const result = spawnSync(script, [PR_NUMBER], {
+    cwd,
+    encoding: "utf8",
+    env: { ...baseEnv, FAKE_GH_LOG: log, ...env },
+  });
+  const calls = existsSync(log)
+    ? readFileSync(log, "utf8")
+        .split(CALL_SEPARATOR)
+        .filter(Boolean)
+        .map((call) => call.split(ARG_SEPARATOR).slice(0, -1))
+    : [];
+  return { ...result, calls };
+};
+
+const callsOf = (calls, command, sub) => calls.filter((args) => args[0] === command && args[1] === sub);
+const flag = (args, name) => args[args.indexOf(name) + 1];
+
+test("merge.sh, base develop : ferme chaque ticket « Closes/Fixes #N » avec un commentaire qui cite la PR", () => {
+  const { clone, mergeOid, shortOid } = makeRepo("develop", "task/212-x");
+  const { status, stdout, stderr, calls } = run(mergeScript, clone, {
+    FAKE_PR_JSON: prJson({ base: "develop", body: "Closes #212 et Fixes #40" }),
+    FAKE_MERGE_OID: mergeOid,
+  });
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(callsOf(calls, "pr", "merge")[0], [
+    "pr",
+    "merge",
+    PR_NUMBER,
+    "--repo",
+    REPO,
+    "--squash",
+    "--delete-branch",
+  ]);
+  const closes = callsOf(calls, "issue", "close");
+  assert.deepEqual(
+    closes.map((args) => args[2]),
+    ["40", "212"],
+  );
+  for (const args of closes) {
+    assert.equal(flag(args, "--repo"), REPO);
+    assert.equal(flag(args, "--reason"), "completed");
+    const comment = flag(args, "--comment");
+    assert.match(comment, new RegExp(`PR #${PR_NUMBER} « ${PR_TITLE} »`));
+    assert.match(comment, new RegExp(`commit ${shortOid}\\b`));
+  }
+  assert.match(stdout, /Ticket #212 fermé/);
+  assert.match(stdout, /Ticket #40 fermé/);
+  assert.match(stdout, new RegExp(`PR #${PR_NUMBER} mergée dans develop`));
+  assert.match(stdout, /develop local resynchronisé/);
+  assert.equal(git(clone, "branch", "--show-current"), "develop");
+  assert.equal(git(clone, "branch", "--list", "task/212-x"), "");
+});
+
+// Livraison partielle d'un ticket vers develop. La branche de
+// tête task/N-… n'est supprimée que si le ticket N est cité par « Closes » :
+// une PR (« Closes #260 … #264 », « Refs #222 ») aurait sinon supprimé
+// task/222, dont les PR feat/222-… suivantes ont besoin. Tête qui n'est pas
+// task/N-… : au moins un « Closes ». Branche conservée sur origin comme en
+// local, et toujours branche courante.
+const keptBranchCases = [
+  {
+    head: "task/222-x",
+    body: "Refs #222, livraison partielle",
+    message: /branche conservée : livraison partielle, le ticket #222 de la branche n'est pas dans les Closes/,
+  },
+  {
+    head: "task/222-x",
+    body: "Closes #260, Closes #261\nRefs #222",
+    message: /branche conservée : livraison partielle, le ticket #222 de la branche n'est pas dans les Closes/,
+  },
+  {
+    head: "fix-x",
+    body: "Refs #222",
+    message: /branche conservée : livraison partielle, pas de Closes #N/,
+  },
+];
+for (const { head, body, message } of keptBranchCases) {
+  test(`merge.sh, base develop, tête ${head}, « ${body.replace("\n", " ")} » : squash sans --delete-branch, branche conservée`, () => {
+    const { clone, mergeOid } = makeRepo("develop", head);
+    const { status, stdout, stderr, calls } = run(mergeScript, clone, {
+      FAKE_PR_JSON: prJson({ base: "develop", head, body }),
+      FAKE_MERGE_OID: mergeOid,
+    });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(callsOf(calls, "pr", "merge"), [["pr", "merge", PR_NUMBER, "--repo", REPO, "--squash"]]);
+    assert.match(stdout, message);
+    assert.equal(git(clone, "branch", "--show-current"), head);
+    assert.equal(git(clone, "branch", "--list", head), `* ${head}`);
+    assert.match(stdout, new RegExp(`PR #${PR_NUMBER} mergée dans develop`));
+  });
+}
+
+const deletedBranchCases = [
+  { head: "task/222-x", body: "Closes #260\nCloses #222" },
+  { head: "fix-x", body: "Closes #300" },
+];
+for (const { head, body } of deletedBranchCases) {
+  test(`merge.sh, base develop, tête ${head}, « ${body.replace("\n", " ")} » : squash avec --delete-branch`, () => {
+    const { clone, mergeOid } = makeRepo("develop", head);
+    const { status, stdout, stderr, calls } = run(mergeScript, clone, {
+      FAKE_PR_JSON: prJson({ base: "develop", head, body }),
+      FAKE_MERGE_OID: mergeOid,
+    });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(callsOf(calls, "pr", "merge"), [
+      ["pr", "merge", PR_NUMBER, "--repo", REPO, "--squash", "--delete-branch"],
+    ]);
+    assert.doesNotMatch(stdout, /branche conservée/);
+    assert.equal(git(clone, "branch", "--list", head), "");
+  });
+}
+
+test("merge.sh, base main : commit de merge, sans --delete-branch", () => {
+  const { clone, mergeOid } = makeRepo("main", "release-x");
+  const { status, stderr, calls } = run(mergeScript, clone, {
+    FAKE_PR_JSON: prJson({ base: "main", head: "develop", body: "Closes #212" }),
+    FAKE_MERGE_OID: mergeOid,
+  });
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(callsOf(calls, "pr", "merge")[0], ["pr", "merge", PR_NUMBER, "--repo", REPO, "--merge"]);
+  assert.equal(callsOf(calls, "issue", "close").length, 0);
+});
+
+// main est protégée en mode strict : la PR de release suivante exige que
+// develop contienne le commit de merge de la précédente.
+test("merge.sh, base main : develop avance sur le commit de release", () => {
+  const { clone, mergeOid } = makeRepo("main", "release-x");
+  const { status, stdout, stderr } = run(mergeScript, clone, {
+    FAKE_PR_JSON: prJson({ base: "main", head: "develop", body: "" }),
+    FAKE_MERGE_OID: mergeOid,
+  });
+  assert.equal(status, 0, stderr);
+  assert.equal(git(clone, "ls-remote", "origin", "refs/heads/develop").split("\t")[0], mergeOid);
+  assert.match(stdout, /develop avancée sur main/);
+});
+
+test("merge.sh, base main : develop a bougé entre-temps, elle n'est pas écrasée et le script réussit", () => {
+  const { clone, mergeOid } = makeRepo("main", "release-x");
+  git(clone, "push", "-q", "origin", "release-x:refs/heads/develop");
+  const developOid = git(clone, "rev-parse", "release-x");
+  const { status, stderr } = run(mergeScript, clone, {
+    FAKE_PR_JSON: prJson({ base: "main", head: "develop", body: "" }),
+    FAKE_MERGE_OID: mergeOid,
+  });
+  assert.equal(status, 0, stderr);
+  assert.equal(git(clone, "ls-remote", "origin", "refs/heads/develop").split("\t")[0], developOid);
+  assert.match(stderr, /develop non avancée sur main/);
+});
+
+// Dépôt public : n'importe qui peut ouvrir une PR, y compris depuis une
+// branche nommée develop ou task/N-….
+for (const [base, head] of [
+  ["main", "develop"],
+  ["develop", "task/212-x"],
+  ["task/12-x", "feat/12-y"],
+]) {
+  for (const isCrossRepository of [true, null]) {
+    test(`merge.sh, base ${base} : refus si isCrossRepository vaut ${isCrossRepository}`, () => {
+      const { clone, mergeOid } = makeRepo(base, "tete-locale");
+      const { status, stderr, calls } = run(mergeScript, clone, {
+        FAKE_PR_JSON: prJson({ base, head, body: "", isCrossRepository }),
+        FAKE_MERGE_OID: mergeOid,
+      });
+      assert.equal(status, 1);
+      assert.match(stderr, /fork/);
+      assert.equal(callsOf(calls, "pr", "merge").length, 0);
+    });
+  }
+}
+
+for (const checks of [
+  [{ name: "review", bucket: "skipping" }],
+  [
+    { name: "ci", bucket: "skipping" },
+    { name: "review", bucket: "pass" },
+  ],
+]) {
+  test(`merge.sh : refus sans check ci réussi (${JSON.stringify(checks)})`, () => {
+    const { clone, mergeOid } = makeRepo("task/12-x", "feat/12-y");
+    const { status, stderr, calls } = run(mergeScript, clone, {
+      FAKE_PR_JSON: prJson({ base: "task/12-x", head: "feat/12-y", body: "" }),
+      FAKE_MERGE_OID: mergeOid,
+      FAKE_CHECKS: JSON.stringify(checks),
+    });
+    assert.equal(status, 1);
+    assert.match(stderr, /check ci/);
+    assert.equal(callsOf(calls, "pr", "merge").length, 0);
+  });
+}
+
+for (const isCrossRepository of [true, null]) {
+  test(`ready.sh : refus si isCrossRepository vaut ${isCrossRepository}`, () => {
+    const { clone } = makeRepo("develop", "task/212-x");
+    const { status, stderr, calls } = run(readyScript, clone, {
+      FAKE_PR_JSON: prJson({ base: "develop", body: "Closes #12", isDraft: true, isCrossRepository }),
+    });
+    assert.equal(status, 1);
+    assert.match(stderr, /fork/);
+    assert.equal(callsOf(calls, "pr", "ready").length, 0);
+    assert.equal(calls.filter((args) => args[0] === "project").length, 0);
+  });
+}
+
+// Une relecture que l'action a ignorée laisse un check vert : seule
+// l'annotation « Relecture non exécutée » le dit.
+const reviewCheck = {
+  name: "security-review",
+  bucket: "pass",
+  link: `https://github.com/${REPO}/actions/runs/11/job/77`,
+};
+for (const [label, env, expected] of [
+  ["relecture ignorée", { FAKE_ANNOTATIONS: '[{"title":"Relecture non exécutée"}]' }, 2],
+  ["annotations illisibles", { FAKE_FAIL: `api-repos/${REPO}/check-runs/77/annotations` }, 2],
+  ["relecture faite", {}, 0],
+]) {
+  test(`wait-checks.sh, ${label} : sort ${expected}`, () => {
+    const { clone } = makeRepo("develop", "task/212-x");
+    const { status, stdout, calls } = run(waitScript, clone, {
+      FAKE_CHECKS: JSON.stringify([{ name: "ci", bucket: "pass", link: "" }, reviewCheck]),
+      ...env,
+    });
+    assert.equal(status, expected);
+    assert.equal(callsOf(calls, "api", `repos/${REPO}/check-runs/77/annotations`).length, 1);
+    if (expected === 2) assert.match(stdout, /security-review.*relecture/);
+  });
+}
+
+test("release.sh : une PR de fork nommée develop n'est pas prise pour la release", () => {
+  const { clone } = makeRepo("main", "release-x");
+  const { status, stderr, calls } = run(releaseScript, clone, {
+    FAKE_PR_LIST: JSON.stringify([{ number: 666, isCrossRepository: true }]),
+  });
+  assert.equal(status, 0, stderr);
+  assert.equal(callsOf(calls, "pr", "edit").length, 0);
+  assert.equal(callsOf(calls, "pr", "create").length, 1);
+});
+
+test("release.sh : la release déjà ouverte depuis le dépôt est mise à jour", () => {
+  const { clone } = makeRepo("main", "release-x");
+  const { status, stderr, calls } = run(releaseScript, clone, {
+    FAKE_PR_LIST: JSON.stringify([
+      { number: 666, isCrossRepository: true },
+      { number: 41, isCrossRepository: false },
+    ]),
+  });
+  assert.equal(status, 0, stderr);
+  assert.equal(callsOf(calls, "pr", "edit")[0][2], "41");
+});
+
+test("merge.sh : un échec de gh issue close ne fait pas échouer le script", () => {
+  const { clone, mergeOid } = makeRepo("develop", "task/212-x");
+  const { status, stdout, stderr, calls } = run(mergeScript, clone, {
+    FAKE_PR_JSON: prJson({ base: "develop", body: "Closes #212" }),
+    FAKE_MERGE_OID: mergeOid,
+    FAKE_FAIL: "issue-close",
+  });
+  assert.equal(status, 0, stderr);
+  assert.equal(callsOf(calls, "issue", "close").length, 1);
+  assert.match(stderr, /Ticket #212 non fermé : gh issue close a échoué \(HTTP 403/);
+  assert.match(stdout, new RegExp(`PR #${PR_NUMBER} mergée dans develop`));
+});
+
+test("merge.sh : un numéro de PR ou un ticket déjà fermé n'est pas fermé, message sur stderr", () => {
+  const { clone, mergeOid } = makeRepo("develop", "task/212-x");
+  const { status, stderr, calls } = run(mergeScript, clone, {
+    FAKE_PR_JSON: prJson({ base: "develop", body: "Closes #239, closes #7, closes #212" }),
+    FAKE_MERGE_OID: mergeOid,
+    FAKE_PULLS: "239",
+    FAKE_CLOSED: "7",
+  });
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(
+    callsOf(calls, "issue", "close").map((args) => args[2]),
+    ["212"],
+  );
+  assert.match(stderr, /Ticket #239 non fermé : #239 n'est pas une issue/);
+  assert.match(stderr, /Ticket #7 non fermé : déjà dans l'état CLOSED/);
+});
+
+test("merge.sh, base task/* : squash avec --delete-branch, avec ou sans « Closes #N », aucune fermeture de ticket", () => {
+  for (const body of ["Closes #212", "Refs #212"]) {
+    const { clone, mergeOid } = makeRepo("task/212-x", "feat/212-y");
+    const { status, stderr, calls } = run(mergeScript, clone, {
+      FAKE_PR_JSON: prJson({ base: "task/212-x", head: "feat/212-y", body }),
+      FAKE_MERGE_OID: mergeOid,
+    });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(callsOf(calls, "pr", "merge"), [
+      ["pr", "merge", PR_NUMBER, "--repo", REPO, "--squash", "--delete-branch"],
+    ]);
+    assert.equal(git(clone, "branch", "--list", "feat/212-y"), "");
+    assert.equal(callsOf(calls, "issue", "close").length, 0);
+    assert.equal(callsOf(calls, "issue", "view").length, 0);
+  }
+});
+
+const readyCwd = () => {
+  scenarioCount += 1;
+  const dir = join(root, `ready-${scenarioCount}`);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+};
+
+test("ready.sh, base develop : gh pr ready puis ticket « En relecture » dans le Project", () => {
+  const { status, stdout, stderr, calls } = run(readyScript, readyCwd(), {
+    FAKE_PR_JSON: prJson({ base: "develop", body: "Closes #212", isDraft: true }),
+    FAKE_ITEMS_JSON: JSON.stringify({
+      items: [{ id: "PVTI_212", status: "En cours", content: { url: issueUrl(212) } }],
+    }),
+  });
+  assert.equal(status, 0, stderr);
+  const commands = calls.map((args) => `${args[0]} ${args[1]}`);
+  assert.ok(commands.indexOf("pr ready") < commands.indexOf("project item-edit"), commands.join(", "));
+  assert.deepEqual(callsOf(calls, "pr", "ready")[0], ["pr", "ready", PR_NUMBER, "--repo", REPO]);
+  const [edit] = callsOf(calls, "project", "item-edit");
+  assert.equal(flag(edit, "--id"), "PVTI_212");
+  assert.equal(flag(edit, "--field-id"), "PVTSSF_status");
+  assert.equal(flag(edit, "--single-select-option-id"), "opt_review");
+  assert.match(stdout, /Ticket passé « En relecture » dans le Project n° 4 \(avant : En cours\)/);
+});
+
+test("ready.sh, base task/* : gh pr ready seulement", () => {
+  const { status, stderr, calls } = run(readyScript, readyCwd(), {
+    FAKE_PR_JSON: prJson({ base: "task/212-x", body: "Closes #212", isDraft: true }),
+  });
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(
+    calls.map((args) => `${args[0]} ${args[1]}`),
+    ["repo view", "pr view", "pr ready"],
+  );
+});
+
+test("ready.sh : jeton sans scope project, sortie 0 et message sur le scope", () => {
+  const { status, stderr, calls } = run(readyScript, readyCwd(), {
+    FAKE_PR_JSON: prJson({ base: "develop", body: "Closes #212", isDraft: true }),
+    FAKE_FAIL: "project-item-list",
+  });
+  assert.equal(status, 0, stderr);
+  assert.equal(callsOf(calls, "pr", "ready").length, 1);
+  assert.equal(callsOf(calls, "project", "item-edit").length, 0);
+  assert.match(stderr, /Statut « En relecture » non posé dans le Project n° 4 : le jeton gh n'a pas le scope project/);
+});
+
+test("ready.sh : PR déjà prête et ticket « Fait », rien n'est écrasé", () => {
+  const { status, stdout, stderr, calls } = run(readyScript, readyCwd(), {
+    FAKE_PR_JSON: prJson({ base: "develop", body: "Closes #212", isDraft: false }),
+    FAKE_ITEMS_JSON: JSON.stringify({
+      items: [{ id: "PVTI_212", status: "Fait", content: { url: issueUrl(212) } }],
+    }),
+  });
+  assert.equal(status, 0, stderr);
+  assert.equal(callsOf(calls, "pr", "ready").length, 0);
+  assert.equal(callsOf(calls, "project", "item-edit").length, 0);
+  assert.match(stdout, /déjà prête/);
+  assert.match(stdout, /Ticket « Fait » dans le Project : statut laissé tel quel/);
+});
+
+test("set_project_status « En cours » (new-task.sh) : un ticket « En relecture » n'est pas ramené en arrière", () => {
+  scenarioCount += 1;
+  const log = join(root, `gh-${scenarioCount}.log`);
+  const projectLib = fileURLToPath(new URL("./lib/project-status.sh", import.meta.url));
+  const { status, stdout, stderr } = spawnSync(
+    "bash",
+    [
+      "-c",
+      'source "$1"; set_project_status "$2" "$status_in_progress" "$status_in_review" "$status_done"',
+      "_",
+      projectLib,
+      issueUrl(212),
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        ...baseEnv,
+        FAKE_GH_LOG: log,
+        FAKE_ITEMS_JSON: JSON.stringify({
+          items: [{ id: "PVTI_212", status: "En relecture", content: { url: issueUrl(212) } }],
+        }),
+      },
+    },
+  );
+  assert.equal(status, 0, stderr);
+  assert.equal(stdout, "Ticket « En relecture » dans le Project : statut laissé tel quel.\n");
+  assert.doesNotMatch(readFileSync(log, "utf8"), /item-edit/);
+});
+
+const extract = (body, viaStdin = false) =>
+  execFileSync(
+    "bash",
+    viaStdin
+      ? ["-c", 'source "$1"; closing_issue_numbers', "_", closingLib]
+      : ["-c", 'source "$1"; closing_issue_numbers "$2"', "_", closingLib, body],
+    { encoding: "utf8", env: baseEnv, input: viaStdin ? body : undefined },
+  )
+    .split("\n")
+    .filter(Boolean);
+
+test("closing_issue_numbers : casse, variantes, doublons, autres dépôts ignorés", () => {
+  const body = [
+    "Closes #212 et Fixes #40",
+    "CLOSED #7, fix: #3, resolved #212, Resolve #9",
+    "close #2 closes #2 fixed #10 RESOLVES #11",
+    "Resolves rhayedev/Job-Application-Tracker#99, closes autre/depot#98",
+    "prefixes #5, closes #8a, voir #12, fixes#13",
+  ].join("\n");
+  const expected = ["2", "3", "7", "9", "10", "11", "40", "212"];
+  assert.deepEqual(extract(body), expected);
+  assert.deepEqual(extract(body, true), expected);
+  assert.deepEqual(extract("Aucun ticket ici."), []);
+});
+
+// new-task.sh : contrôle du label plan-validé et --sans-plan.
+const TASK_ISSUE = "241";
+const TASK_BRANCH = "task/241-plan-agent";
+const PLAN_LABEL = "plan-validé";
+
+// Clone d'un dépôt nu avec develop et la branche de ticket déjà créée, pour
+// que le script aille jusqu'au worktree sans gh issue develop.
+const makeTaskRepo = () => {
+  scenarioCount += 1;
+  const dir = join(root, `task-${scenarioCount}`);
+  const origin = join(dir, "origin.git");
+  const clone = join(dir, "clone");
+  mkdirSync(dir, { recursive: true });
+  git(dir, "init", "-q", "--bare", "-b", "develop", origin);
+  git(dir, "clone", "-q", origin, clone);
+  git(clone, "commit", "-q", "--allow-empty", "-m", "initial");
+  git(clone, "push", "-q", "origin", "HEAD:refs/heads/develop");
+  git(clone, "push", "-q", "origin", `HEAD:refs/heads/${TASK_BRANCH}`);
+  return { clone, origin, worktree: join(clone, ".claude", "worktrees", `task-${TASK_ISSUE}`) };
+};
+
+const runNewTask = (cwd, args, env = {}) => {
+  scenarioCount += 1;
+  const log = join(root, `gh-${scenarioCount}.log`);
+  const result = spawnSync(newTaskScript, args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...baseEnv, FAKE_GH_LOG: log, ...env },
+  });
+  const calls = existsSync(log)
+    ? readFileSync(log, "utf8")
+        .split(CALL_SEPARATOR)
+        .filter(Boolean)
+        .map((call) => call.split(ARG_SEPARATOR).slice(0, -1))
+    : [];
+  return { ...result, calls };
+};
+
+const taskItems = JSON.stringify({
+  items: [{ id: "PVTI_241", status: "En cours", content: { url: issueUrl(241) } }],
+});
+
+test("new-task.sh, sans label plan-validé ni option : refus avant toute action", () => {
+  const { clone, origin, worktree } = makeTaskRepo();
+  // Origin injoignable : un git fetch laisserait une erreur « fatal » sur stderr.
+  git(clone, "remote", "set-url", "origin", join(origin, "absent"));
+  const { status, stderr, calls } = runNewTask(clone, [TASK_ISSUE], {
+    FAKE_LABELS: "241:autre-label",
+  });
+  assert.equal(status, 1, stderr);
+  assert.match(stderr, /sans label plan-validé/);
+  assert.match(stderr, /--sans-plan/);
+  assert.doesNotMatch(stderr, /fatal/);
+  assert.deepEqual(
+    calls.map((args) => `${args[0]} ${args[1]}`),
+    ["issue view"],
+  );
+  assert.equal(existsSync(worktree), false);
+});
+
+for (const args of [
+  [TASK_ISSUE, "--sans-plan"],
+  ["--sans-plan", TASK_ISSUE],
+]) {
+  test(`new-task.sh, sans label avec « ${args.join(" ")} » : avertissement et le script continue`, () => {
+    const { clone, worktree } = makeTaskRepo();
+    const { status, stderr, calls } = runNewTask(clone, args, { FAKE_ITEMS_JSON: taskItems });
+    assert.equal(status, 0, stderr);
+    assert.match(stderr, /contrôle du plan sauté/);
+    assert.doesNotMatch(stderr, /faire produire le plan/);
+    assert.equal(callsOf(calls, "project", "item-list").length, 1);
+    assert.equal(git(worktree, "rev-parse", "--abbrev-ref", "HEAD"), TASK_BRANCH);
+  });
+}
+
+test("new-task.sh, label plan-validé présent : ni refus ni avertissement, le script continue", () => {
+  const { clone, worktree } = makeTaskRepo();
+  const { status, stderr, calls } = runNewTask(clone, [TASK_ISSUE], {
+    FAKE_LABELS: `241:autre-label,${PLAN_LABEL} 7:${PLAN_LABEL}`,
+    FAKE_ITEMS_JSON: taskItems,
+  });
+  assert.equal(status, 0, stderr);
+  assert.equal(stderr, "");
+  assert.equal(callsOf(calls, "project", "item-list").length, 1);
+  assert.equal(git(worktree, "rev-parse", "--abbrev-ref", "HEAD"), TASK_BRANCH);
+});
+
+test("new-task.sh : le label d'un autre ticket ne vaut pas plan validé", () => {
+  const { clone } = makeTaskRepo();
+  const { status, stderr } = runNewTask(clone, [TASK_ISSUE], { FAKE_LABELS: `7:${PLAN_LABEL}` });
+  assert.equal(status, 1, stderr);
+  assert.match(stderr, /sans label plan-validé/);
+});
+
+test("new-task.sh : option inconnue (--sans_plan), usage et code 2 sans appel à gh", () => {
+  const { clone } = makeTaskRepo();
+  const { status, stderr, calls } = runNewTask(clone, [TASK_ISSUE, "--sans_plan"]);
+  assert.equal(status, 2);
+  assert.match(stderr, /usage : scripts\/pr\/new-task\.sh/);
+  assert.equal(calls.length, 0);
+});
