@@ -802,6 +802,47 @@ test("closing_issue_numbers : casse, variantes, doublons, autres dépôts ignor�
   assert.deepEqual(extract("Aucun ticket ici."), []);
 });
 
+// Une PR qui parle du mot-clé (exemple de code, gabarit commenté) ne doit pas
+// fermer le ticket cité. Chaque cas garde un vrai « Closes #1 » autour.
+for (const [label, body] of [
+  ["bloc de code", "Closes #1\n\n```\nCloses #2\n```"],
+  ["bloc de code avec langage", "```md\nCloses #2\n```\nCloses #1"],
+  ["bloc de code en tildes", "~~~\nCloses #2\n```\nCloses #3\n~~~\nCloses #1"],
+  ["bloc de quatre backticks qui en contient un de trois", "````\n```\nCloses #2\n```\nCloses #3\n````\nCloses #1"],
+  ["bloc de code dans une liste", "- exemple :\n\n    ```\n    Closes #2\n\n    ```\n- Closes #1"],
+  ["bloc de code jamais refermé", "Closes #1\n```\nCloses #2\n\nCloses #3"],
+  ["bloc de code, fins de ligne CRLF", "```\r\nCloses #2\r\n```\r\nCloses #1\r\n"],
+  ["code en ligne", "Écrire `Closes #2` dans le corps. Closes #1"],
+  ["code en ligne à deux backticks", "Écrire ``Closes #2 ` Closes #3``. Closes #1"],
+  ["code en ligne sur deux lignes", "Écrire `Closes #2\nCloses #3` ici. Closes #1"],
+  ["commentaire HTML", "<!-- Closes #2 -->\nCloses #1"],
+  ["commentaire HTML sur plusieurs lignes", "<!--\nCloses #2\n\nCloses #3\n-->\nCloses #1"],
+  ["commentaire HTML avec un bloc de code ouvert", "<!--\n```\nCloses #2\n-->\nCloses #1"],
+  ["commentaire HTML jamais refermé", "Closes #1\n<!--\nCloses #2\n\nCloses #3"],
+  ["mot-clé séparé du numéro par du code ou un commentaire", "Closes `x` #2, closes <!-- x --> #3, closes #1"],
+]) {
+  test(`closing_issue_numbers, ${label} : ignoré`, () => {
+    assert.deepEqual(extract(body), ["1"]);
+  });
+}
+
+// À l'inverse, un caractère isolé ne doit pas cacher un vrai « Closes ».
+for (const [label, body] of [
+  ["entre deux codes en ligne", "`a` Closes #1 `b`, puis ``c`` fixes #2 `d`"],
+  ["entre deux blocs de code", "```\na\n```\nCloses #1\n```\nb\n```\nCloses #2"],
+  ["entre deux commentaires", "<!-- a --> Closes #1 <!-- b -->\nCloses #2"],
+  ["backtick isolé dans deux paragraphes", "Le caractère ` seul.\n\nCloses #1\nCloses #2\n\nEncore ` seul."],
+  ["backtick isolé dans deux points d'une liste", "- un ` seul\n- Closes #1\n- encore ` seul\n- Closes #2"],
+  ["backticks échappés", "\\`Closes #1\\` et Closes #2"],
+  ["ouverture de commentaire dans du code", "Le code `<!--` ouvre un commentaire. Closes #1\n\nCloses #2 -->"],
+  ["trois backticks en ligne", "```x``` Closes #1\nCloses #2"],
+  ["commentaire vide", "<!--> Closes #1\nCloses #2 -->"],
+]) {
+  test(`closing_issue_numbers, ${label} : compté`, () => {
+    assert.deepEqual(extract(body), ["1", "2"]);
+  });
+}
+
 // new-task.sh : contrôle du label plan-validé et --sans-plan.
 const TASK_ISSUE = "241";
 const TASK_BRANCH = "task/241-plan-agent";
