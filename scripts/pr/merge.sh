@@ -16,7 +16,10 @@
 # - vers une branche de ticket task/* : squash, branche supprimée (PR
 #   intermédiaire feat/N-… → task/N-…), sans toucher à develop.
 # Refuse si un check n'est pas vert, si `ci` n'a pas tourné, si la PR vient
-# d'un fork, est en brouillon ou en conflit. Ne décide jamais, la décision
+# d'un fork, est en brouillon ou en conflit, ou si son commit de tête est
+# inconnu. Ce commit, lu avant les checks, est passé à gh pr merge
+# (--match-head-commit) : un push survenu entre-temps fait refuser le merge.
+# Ne décide jamais, la décision
 # reste en amont : accord explicite de l'utilisateur pour CETTE PR vers develop ou main (CLAUDE.md) ; règle
 # « CI verte + remarques de relecture traitées » pour une PR vers task/*,
 # appliquée par le release-agent. Ce script ne fait que l'exécuter.
@@ -33,7 +36,8 @@
 # - branche courante = base : avance rapide sur origin/<base> ;
 # - sinon : git fetch seulement et message « <base> local non resynchronisé » ;
 # - branche locale head supprimée avec la distante, sauf si elle est sortie
-#   dans un worktree ; conservée avec la distante.
+#   dans un worktree ou ne pointe pas sur le commit fusionné (elle peut
+#   porter des commits non poussés ; message) ; conservée avec la distante.
 #
 # Tickets : GitHub ne ferme un ticket « Closes #N » qu'au
 # merge dans la branche par défaut (main), et ne lie même pas la PR au
@@ -55,15 +59,19 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/closing-issues.sh"
 
 pr="${1:?numéro de PR}"
 repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
-info="$(gh pr view "$pr" --repo "$repo" --json baseRefName,body,headRefName,isCrossRepository,isDraft,mergeStateStatus,mergeable,title)"
+info="$(gh pr view "$pr" --repo "$repo" --json baseRefName,body,headRefName,headRefOid,isCrossRepository,isDraft,mergeStateStatus,mergeable,title)"
 base="$(jq -r .baseRefName <<<"$info")"
 head="$(jq -r .headRefName <<<"$info")"
+# Lu avant les checks : un commit poussé ensuite fait refuser le merge par
+# GitHub (--match-head-commit), même si ses propres checks sont verts.
+head_oid="$(jq -r '.headRefOid // empty' <<<"$info")"
 title="$(jq -r .title <<<"$info")"
 # Dépôt public : une PR de fork peut porter n'importe quel nom de branche,
 # develop compris. Refus aussi si l'origine est inconnue.
 [[ "$(jq -r .isCrossRepository <<<"$info")" == "false" ]] || { echo "PR #$pr : vient d'un fork (ou origine inconnue), jamais mergée par ce script" >&2; exit 1; }
 [[ "$(jq -r .isDraft <<<"$info")" == "false" ]] || { echo "PR #$pr est en brouillon" >&2; exit 1; }
 [[ "$(jq -r .mergeable <<<"$info")" == "MERGEABLE" ]] || { echo "PR #$pr n'est pas mergeable ($(jq -r .mergeStateStatus <<<"$info"))" >&2; exit 1; }
+[[ -n "$head_oid" ]] || { echo "PR #$pr : commit de tête inconnu (headRefOid absent), merge impossible à lier au commit vérifié" >&2; exit 1; }
 checks="$(gh pr checks "$pr" --repo "$repo" --json name,bucket)"
 jq -e 'length > 0 and all(.bucket=="pass" or .bucket=="skipping")' <<<"$checks" >/dev/null \
   || { echo "PR #$pr : checks non verts :" >&2; jq -r '.[] | select(.bucket!="pass" and .bucket!="skipping") | "  \(.name): \(.bucket)"' <<<"$checks" >&2; exit 1; }
@@ -87,19 +95,23 @@ if [[ "$head" =~ ^task/([0-9]+)(-|$) ]]; then
 elif [[ -z "$closing" ]]; then
   partial="pas de Closes #N"
 fi
+# merge_pr <options de gh pr merge…> : seul le commit vérifié est fusionné.
+merge_pr() {
+  gh pr merge "$pr" --repo "$repo" --match-head-commit "$head_oid" "$@"
+}
 case "$base" in
   develop) if [[ -z "$partial" ]]; then
-             gh pr merge "$pr" --repo "$repo" --squash --delete-branch
+             merge_pr --squash --delete-branch
            else
              delete_head=false
-             gh pr merge "$pr" --repo "$repo" --squash
+             merge_pr --squash
              echo "branche conservée : livraison partielle, $partial ($head reste sur origin)."
            fi ;;
   main)    [[ "$head" == "develop" ]] || { echo "vers main, seule develop est mergée (release)" >&2; exit 1; }
            delete_head=false
-           gh pr merge "$pr" --repo "$repo" --merge ;;
+           merge_pr --merge ;;
   task/*)  [[ "$head" != "develop" && "$head" != "main" ]] || { echo "vers $base, $head ne se merge pas (branche protégée par convention)" >&2; exit 1; }
-           gh pr merge "$pr" --repo "$repo" --squash --delete-branch ;;
+           merge_pr --squash --delete-branch ;;
   *)       echo "base inattendue : $base" >&2; exit 1 ;;
 esac
 
@@ -181,12 +193,16 @@ case "$base" in
       echo "$base local non resynchronisé (branche courante : ${current:-HEAD détachée})." >&2
     fi
     # Branche de travail supprimée sur origin : on retire aussi la copie
-    # locale, sauf si un worktree l'a encore sortie. Conservée sur origin
-    # (livraison partielle) : conservée aussi en local.
+    # locale, sauf si un worktree l'a encore sortie, ou si elle ne pointe
+    # pas sur le commit fusionné : elle peut porter des commits jamais
+    # poussés. Conservée sur origin (livraison partielle) : conservée aussi
+    # en local.
     if [[ "$delete_head" == "true" ]] && git show-ref --verify --quiet "refs/heads/$head"; then
       elsewhere="$(worktree_of "$head")"
       if [[ -n "$elsewhere" ]]; then
         echo "branche locale $head conservée : sortie dans le worktree $elsewhere." >&2
+      elif [[ "$(git rev-parse "refs/heads/$head")" != "$head_oid" ]]; then
+        echo "branche locale $head conservée : elle ne pointe pas sur le commit fusionné (${head_oid:0:7}). À comparer (git log $head), puis à supprimer à la main." >&2
       elif ! git branch -q -D "$head"; then
         echo "branche locale $head non supprimée." >&2
       fi
