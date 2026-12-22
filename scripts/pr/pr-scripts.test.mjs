@@ -546,6 +546,46 @@ test("wait-checks.sh, ci de PR apparu après celui du push : attend sa réussite
   assert.match(stdout, /tous les checks sont verts/);
 });
 
+// gh pr checks peut sortir en erreur sans être en panne : checks en attente
+// (8) ou rouges (1) avec leur liste, ou aucun check encore (1, sans liste).
+const steps = (...list) => ({ FAKE_CHECKS_STEPS: JSON.stringify(list) });
+const outage = { err: "error connecting to api.github.com", code: 1 };
+const green = { checks: [check("ci", "pass")] };
+
+test("wait-checks.sh, gh en panne : erreur affichée et sortie 1 au troisième échec de suite", () => {
+  const { status, stderr, calls } = waitChecks(steps(outage), ["0"]);
+  assert.equal(status, 1);
+  assert.equal(checksCalls(calls), 3);
+  assert.match(stderr, /gh pr checks a échoué 3 fois de suite.*error connecting to api\.github\.com/s);
+});
+
+test("wait-checks.sh, réponse illisible de gh sans code d'erreur : comptée comme une panne", () => {
+  const { status, stderr, calls } = waitChecks(steps({ out: "<html>" }), ["0"]);
+  assert.equal(status, 1);
+  assert.equal(checksCalls(calls), 3);
+  assert.match(stderr, /gh pr checks a échoué 3 fois de suite.*réponse illisible/s);
+});
+
+test("wait-checks.sh, checks rouges avec un code d'erreur : un échec de check, pas une panne", () => {
+  const { status, stdout, stderr, calls } = waitChecks(steps({ checks: [check("ci", "fail")], code: 1 }), ["0"]);
+  assert.equal(status, 1);
+  assert.equal(checksCalls(calls), 1);
+  assert.match(stdout, /au moins un check a échoué/);
+  assert.equal(stderr, "");
+});
+
+for (const [label, before] of [
+  ["checks en attente (code 8)", Array(4).fill({ checks: [check("ci", "pending")], code: 8 })],
+  ["aucun check encore (code 1)", Array(4).fill({ err: "no checks reported on the 'task/212-x' branch", code: 1 })],
+  ["pannes passagères", [outage, outage, { checks: [check("ci", "pending")] }, outage, outage]],
+]) {
+  test(`wait-checks.sh, ${label} : continue d'attendre, puis sort 0`, () => {
+    const { status, stderr, calls } = waitChecks(steps(...before, green), ["0"]);
+    assert.equal(status, 0, stderr);
+    assert.equal(checksCalls(calls), before.length + 1);
+  });
+}
+
 test("PR de release, checks de push et de PR mêlés : wait-checks.sh sort 0, merge.sh merge", () => {
   const env = { FAKE_CHECKS: JSON.stringify(releaseChecks) };
   assert.equal(waitChecks(env).status, 0);
