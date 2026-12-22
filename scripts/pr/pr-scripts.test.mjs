@@ -1,4 +1,4 @@
-// Tests à blanc de scripts/pr/merge.sh, scripts/pr/ready.sh et de
+// Tests à blanc de scripts/pr/merge.sh, ready.sh, wait-checks.sh… et de
 // scripts/pr/lib/closing-issues.sh, lancés par
 // `pnpm test:scripts`. Jamais le vrai gh ni le dépôt : un faux `gh`
 // en tête du PATH journalise ses arguments (séparateurs ASCII US/RS) et
@@ -36,7 +36,9 @@ after(() => rmSync(root, { recursive: true, force: true }));
 // FAKE_ITEMS_JSON (gh project item-list), FAKE_FAIL (« issue-close
 // project-item-list » : sous-commandes en échec), FAKE_PULLS (numéros qui
 // sont des PR), FAKE_CLOSED (issues déjà fermées), FAKE_LABELS (labels des
-// issues, « numéro:label,label » séparés par des espaces ; aucun par défaut).
+// issues, « numéro:label,label » séparés par des espaces ; aucun par défaut),
+// FAKE_CHECKS (gh pr checks), ou FAKE_CHECKS_STEPS pour une réponse par appel :
+// [{ checks | out, err, code }], la dernière est répétée.
 const fakeBin = join(root, "bin");
 mkdirSync(fakeBin, { recursive: true });
 const fakeGh = join(fakeBin, "gh");
@@ -73,7 +75,15 @@ case "$key" in
     else
       only_requested <<<"$FAKE_PR_JSON"
     fi ;;
-  pr-checks) only_requested <<<"\${FAKE_CHECKS:-$default_checks}" ;;
+  pr-checks)
+    if [[ -n "\${FAKE_CHECKS_STEPS:-}" ]]; then
+      echo >>"$FAKE_GH_LOG.steps"
+      step="$(jq -c --argjson n "$(grep -c '' "$FAKE_GH_LOG.steps")" '.[$n - 1] // .[-1]' <<<"$FAKE_CHECKS_STEPS")"
+      if jq -e 'has("checks")' <<<"$step" >/dev/null; then jq -c .checks <<<"$step" | only_requested; else jq -r '.out // empty' <<<"$step"; fi
+      jq -r '.err // empty' <<<"$step" >&2
+      exit "$(jq -r '.code // 0' <<<"$step")"
+    fi
+    only_requested <<<"\${FAKE_CHECKS:-$default_checks}" ;;
   pr-list)
     filter=.
     while (($#)); do [[ "$1" == --jq ]] && filter="$2"; shift; done
@@ -171,11 +181,15 @@ const prJson = ({ base, head = "task/212-x", headOid, body, isDraft = false, isC
     title: PR_TITLE,
   });
 
-const run = (script, cwd, env) => {
+// Délai de garde : une boucle sans fin échoue au lieu de bloquer la suite.
+const RUN_TIMEOUT_MS = 10_000;
+
+const run = (script, cwd, env, args = []) => {
   scenarioCount += 1;
   const log = join(root, `gh-${scenarioCount}.log`);
-  const result = spawnSync(script, [PR_NUMBER], {
+  const result = spawnSync(script, [PR_NUMBER, ...args], {
     cwd,
+    timeout: RUN_TIMEOUT_MS,
     encoding: "utf8",
     env: { ...baseEnv, FAKE_GH_LOG: log, ...env },
   });
@@ -404,14 +418,32 @@ for (const [base, head] of [
   }
 }
 
-for (const checks of [
-  [{ name: "review", bucket: "skipping" }],
+const check = (name, bucket, event = "pull_request", job = 1) => ({
+  name,
+  bucket,
+  event,
+  link: `https://github.com/${REPO}/actions/runs/11/job/${job}`,
+});
+// Checks d'une PR develop vers main : ceux du push sur develop s'y ajoutent.
+const releaseChecks = [
+  check("ci", "pass"),
+  check("review", "pass"),
+  check("ci", "pass", "push"),
+  check("deploy-dev", "pass", "push"),
+  check("deploy-prod", "skipping", "push"),
+];
+
+for (const [label, checks, message] of [
+  ["ci absent", [check("review", "skipping")], /check ci de la PR n'a pas réussi \(absent\)/],
+  ["ci sauté", [check("ci", "skipping"), check("review", "pass")], /check ci de la PR n'a pas réussi \(sauté\)/],
+  ["ci de push seul", [check("ci", "pass", "push")], /seul le ci du push existe/],
   [
-    { name: "ci", bucket: "skipping" },
-    { name: "review", bucket: "pass" },
+    "ci de push réussi, ci de PR sauté",
+    [check("ci", "pass", "push"), check("ci", "skipping")],
+    /check ci de la PR n'a pas réussi \(sauté\)/,
   ],
 ]) {
-  test(`merge.sh : refus sans check ci réussi (${JSON.stringify(checks)})`, () => {
+  test(`merge.sh : refus sans check ci de PR réussi, ${label}`, () => {
     const { clone, headOid, mergeOid } = makeRepo("task/12-x", "feat/12-y");
     const { status, stderr, calls } = run(mergeScript, clone, {
       FAKE_PR_JSON: prJson({ headOid, base: "task/12-x", head: "feat/12-y", body: "" }),
@@ -419,7 +451,7 @@ for (const checks of [
       FAKE_CHECKS: JSON.stringify(checks),
     });
     assert.equal(status, 1);
-    assert.match(stderr, /check ci/);
+    assert.match(stderr, message);
     assert.equal(callsOf(calls, "pr", "merge").length, 0);
   });
 }
@@ -439,11 +471,7 @@ for (const isCrossRepository of [true, null]) {
 
 // Une relecture que l'action a ignorée laisse un check vert : seule
 // l'annotation « Relecture non exécutée » le dit.
-const reviewCheck = {
-  name: "security-review",
-  bucket: "pass",
-  link: `https://github.com/${REPO}/actions/runs/11/job/77`,
-};
+const reviewCheck = check("security-review", "pass", "pull_request", 77);
 for (const [label, env, expected] of [
   ["relecture ignorée", { FAKE_ANNOTATIONS: '[{"title":"Relecture non exécutée"}]' }, 2],
   ["annotations illisibles", { FAKE_FAIL: `api-repos/${REPO}/check-runs/77/annotations` }, 2],
@@ -452,7 +480,7 @@ for (const [label, env, expected] of [
   test(`wait-checks.sh, ${label} : sort ${expected}`, () => {
     const { clone } = makeRepo("develop", "task/212-x");
     const { status, stdout, calls } = run(waitScript, clone, {
-      FAKE_CHECKS: JSON.stringify([{ name: "ci", bucket: "pass", link: "" }, reviewCheck]),
+      FAKE_CHECKS: JSON.stringify([check("ci", "pass"), reviewCheck]),
       ...env,
     });
     assert.equal(status, expected);
@@ -460,6 +488,76 @@ for (const [label, env, expected] of [
     if (expected === 2) assert.match(stdout, /security-review.*relecture/);
   });
 }
+
+// Juste après l'ouverture d'une PR, seuls les checks du push existent : le vert
+// ne vaut que si ci a tourné pour la PR. Aucune attente réelle : intervalle et
+// délai d'apparition à 0, ou réponses successives du faux gh.
+const waitChecks = (env, args) => run(waitScript, root, env, args);
+const checksCalls = (calls) => callsOf(calls, "pr", "checks").length;
+
+for (const [label, checks, message] of [
+  ["aucun check", [], /aucun check ci de la PR après 0 s/],
+  ["ci de push seul", [check("ci", "pass", "push")], /aucun check ci de la PR après 0 s.*seul le ci du push existe/],
+  [
+    "ci de push seul, déploiement en cours",
+    [check("ci", "pass", "push"), check("deploy-dev", "pending", "push")],
+    /aucun check ci de la PR après 0 s.*seul le ci du push existe/,
+  ],
+]) {
+  test(`wait-checks.sh, ${label} : sort 1 une fois le délai d'apparition passé`, () => {
+    const { status, stdout, stderr } = waitChecks({ FAKE_CHECKS: JSON.stringify(checks) }, ["0", "0"]);
+    assert.equal(status, 1);
+    assert.match(stderr, message);
+    assert.doesNotMatch(stdout, /tous les checks sont verts/);
+  });
+}
+
+test("wait-checks.sh, ci de PR sauté : sort 1 sans attendre, même avec un ci de push vert", () => {
+  const { status, stderr, calls } = waitChecks({
+    FAKE_CHECKS: JSON.stringify([check("ci", "skipping"), check("ci", "pass", "push")]),
+  });
+  assert.equal(status, 1);
+  assert.match(stderr, /check ci de la PR sauté/);
+  assert.equal(checksCalls(calls), 1);
+});
+
+test("wait-checks.sh : délai d'apparition qui n'est pas un nombre de secondes, refus sans appel à gh", () => {
+  const { status, stderr, calls } = waitChecks({}, ["0", "10m"]);
+  assert.equal(status, 1);
+  assert.match(stderr, /délai/);
+  assert.equal(calls.length, 0);
+});
+
+test("wait-checks.sh, ci de PR apparu après celui du push : attend sa réussite", () => {
+  const push = check("ci", "pass", "push");
+  const { status, stdout, stderr, calls } = waitChecks(
+    {
+      FAKE_CHECKS_STEPS: JSON.stringify([
+        { checks: [push] },
+        { checks: [push] },
+        { checks: [push, check("ci", "pending")] },
+        { checks: [push, check("ci", "pass")] },
+      ]),
+    },
+    ["0"],
+  );
+  assert.equal(status, 0, stderr);
+  assert.equal(checksCalls(calls), 4);
+  assert.match(stdout, /tous les checks sont verts/);
+});
+
+test("PR de release, checks de push et de PR mêlés : wait-checks.sh sort 0, merge.sh merge", () => {
+  const env = { FAKE_CHECKS: JSON.stringify(releaseChecks) };
+  assert.equal(waitChecks(env).status, 0);
+  const { clone, headOid, mergeOid } = makeRepo("main", "release-x");
+  const { status, stderr, calls } = run(mergeScript, clone, {
+    ...env,
+    FAKE_PR_JSON: prJson({ headOid, base: "main", head: "develop", body: "" }),
+    FAKE_MERGE_OID: mergeOid,
+  });
+  assert.equal(status, 0, stderr);
+  assert.equal(callsOf(calls, "pr", "merge").length, 1);
+});
 
 test("release.sh : une PR de fork nommée develop n'est pas prise pour la release", () => {
   const { clone } = makeRepo("main", "release-x");
