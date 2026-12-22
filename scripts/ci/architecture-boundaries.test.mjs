@@ -1,0 +1,67 @@
+// Garde-fou de la frontière hexagonale (CLAUDE.md § Frontière hexagonale) :
+// un import interdit doit faire échouer `pnpm lint`, pas seulement la
+// relecture. Lancé par `pnpm test:scripts`.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
+import { ESLint } from "eslint";
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const eslint = new ESLint({ cwd: root });
+const BOUNDARY_RULES = new Set(["no-restricted-imports", "no-restricted-syntax"]);
+
+const boundaryErrors = async (filePath, code) => {
+  const [result] = await eslint.lintText(code, { filePath });
+  const fatal = result.messages.find((message) => message.fatal);
+  assert.equal(fatal, undefined, fatal?.message);
+  return result.messages.filter(({ ruleId }) => BOUNDARY_RULES.has(ruleId));
+};
+
+const ANGULAR = "apps/web-angular/src/app/services/example.ts";
+const CORE = "packages/core/src/domain/example.ts";
+
+const forbidden = [
+  [ANGULAR, 'import { x } from "@job-tracker/core/domain/job-application";'],
+  [ANGULAR, 'import type { X } from "@job-tracker/core/domain/job-application";'],
+  [ANGULAR, 'export { x } from "@job-tracker/core";'],
+  [ANGULAR, 'import { x } from "@job-tracker/infrastructure/services/clock.impl";'],
+  [ANGULAR, 'import { x } from "../../../../../packages/core/src/domain/job-application";'],
+  [ANGULAR, 'export const load = () => import("@job-tracker/core/domain/job-application");'],
+  [ANGULAR, 'export type X = import("@job-tracker/core/domain/job-application").JobApplication;'],
+  [ANGULAR, 'export type X = import("../../../../../../packages/core/src/domain/x").X;'],
+  [ANGULAR, "export const load = () => import(`@job-tracker/core/domain/job-application`);"],
+  [CORE, 'export type X = import("mongodb").ObjectId;'],
+  ["apps/web-angular/src/app/example.spec.ts", 'import { x } from "@job-tracker/core";'],
+  [CORE, 'import { Injectable } from "@nestjs/common";'],
+  [CORE, 'import { ObjectId } from "mongodb";'],
+  [CORE, 'import { x } from "@job-tracker/infrastructure/services/clock.impl";'],
+  [CORE, 'import { x } from "../../../infrastructure/src/services/clock.impl";'],
+  [CORE, 'import { readFile } from "node:fs/promises";'],
+  [CORE, 'export const load = () => import("next/headers");'],
+  ["packages/core/src/domain/example.test.ts", 'import { Test } from "@nestjs/testing";'],
+];
+
+for (const [filePath, code] of forbidden) {
+  test(`interdit dans ${filePath} : ${code}`, async () => {
+    assert.notEqual((await boundaryErrors(filePath, code)).length, 0);
+  });
+}
+
+const allowed = [
+  [ANGULAR, 'import { Component } from "@angular/core";'],
+  [ANGULAR, 'import { cssVariables } from "@job-tracker/design-tokens";'],
+  [ANGULAR, 'export const load = () => import("./home/home");'],
+  [CORE, 'import { CompanyName } from "./value-objects/company-name";'],
+  [ANGULAR, 'export type X = import("./home/home").Home;'],
+  [CORE, 'import { randomUUID } from "node:crypto";'],
+  ["packages/core/src/domain/example.test.ts", 'import { expect } from "vitest";'],
+  ["packages/infrastructure/src/example.ts", 'import { x } from "@job-tracker/core/domain/job-application";'],
+  ["apps/api-nest/src/example.ts", 'import { x } from "@job-tracker/core/domain/job-application";'],
+  ["apps/web-next/src/server/example.ts", 'import { x } from "@job-tracker/infrastructure/services/clock.impl";'],
+];
+
+for (const [filePath, code] of allowed) {
+  test(`permis dans ${filePath} : ${code}`, async () => {
+    assert.deepEqual(await boundaryErrors(filePath, code), []);
+  });
+}
