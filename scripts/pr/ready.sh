@@ -9,7 +9,7 @@
 # relecture humaine.
 #
 # - PR en brouillon : gh pr ready ; déjà prête : message, rien à faire ;
-#   fermée ou mergée : refus (code 1).
+#   fermée, mergée ou venant d'un fork : refus (code 1).
 # - Base develop : chaque ticket Closes/Fixes/Resolves #N du corps passe en
 #   « En relecture », sauf s'il y est déjà ou s'il est « Fait » (laissé tel
 #   quel, message). Base task/* ou main : la PR seulement.
@@ -31,10 +31,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/closing-issues.sh"
 
 pr="${1:?numéro de PR}"
 repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
-info="$(gh pr view "$pr" --repo "$repo" --json baseRefName,body,isDraft,state,title)"
+info="$(gh pr view "$pr" --repo "$repo" --json baseRefName,body,isCrossRepository,isDraft,state,title)"
 base="$(jq -r .baseRefName <<<"$info")"
 state="$(jq -r .state <<<"$info")"
 [[ "$state" == "OPEN" ]] || { echo "PR #$pr n'est pas ouverte (état : $state)" >&2; exit 1; }
+# Dépôt public : le « Closes #N » d'un fork ne doit pas bouger nos tickets.
+[[ "$(jq -r .isCrossRepository <<<"$info")" == "false" ]] || { echo "PR #$pr : vient d'un fork (ou origine inconnue), jamais traitée par ce script" >&2; exit 1; }
 
 if [[ "$(jq -r .isDraft <<<"$info")" == "true" ]]; then
   gh pr ready "$pr" --repo "$repo"
