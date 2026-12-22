@@ -345,6 +345,19 @@ for (const checks of [
   });
 }
 
+for (const isCrossRepository of [true, null]) {
+  test(`ready.sh : refus si isCrossRepository vaut ${isCrossRepository}`, () => {
+    const { clone } = makeRepo("develop", "task/212-x");
+    const { status, stderr, calls } = run(readyScript, clone, {
+      FAKE_PR_JSON: prJson({ base: "develop", body: "Closes #12", isDraft: true, isCrossRepository }),
+    });
+    assert.equal(status, 1);
+    assert.match(stderr, /fork/);
+    assert.equal(callsOf(calls, "pr", "ready").length, 0);
+    assert.equal(calls.filter((args) => args[0] === "project").length, 0);
+  });
+}
+
 // Une relecture que l'action a ignorée laisse un check vert : seule
 // l'annotation « Relecture non exécutée » le dit.
 const reviewCheck = {
