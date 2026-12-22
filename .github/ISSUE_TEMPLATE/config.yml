@@ -1,0 +1,3 @@
+# Le formulaire « Tâche » (tache.yml) est la voie normale ; une issue libre
+# reste possible pour une note rapide, à reformuler en tâche avant travail.
+blank_issues_enabled: true

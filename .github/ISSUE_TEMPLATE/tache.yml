@@ -1,0 +1,60 @@
+# Une issue = un ticket du Project « Job Tracker » (statuts Backlog, Prêt,
+# En cours, En relecture, Fait). Travail : scripts/pr/new-task.sh <n°>,
+# une fois le plan du plan-agent validé (label plan-validé). Le thème
+# choisi ci-dessous se reporte à la main en label `thème:…` (un
+# formulaire ne pose pas de label selon une réponse).
+name: Tâche
+description: Un travail cadré, suivi dans le Project « Job Tracker » par une branche de ticket task/N-….
+labels: ["tâche"]
+body:
+  - type: textarea
+    id: contexte
+    attributes:
+      label: Contexte
+      description: "Pourquoi ce travail, d'où vient le besoin (section de docs/job-tracker-architecture.md, usage réel), ce qui existe déjà. Dépôt public : aucune donnée d'une vraie candidature."
+    validations:
+      required: true
+  - type: textarea
+    id: criteres
+    attributes:
+      label: Critères d'acceptation
+      description: Ce qui doit être vrai pour fermer le ticket, un point vérifiable (test, commande) par case.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: hors-perimetre
+    attributes:
+      label: Hors périmètre
+      description: Ce que ce ticket ne fait pas, volontairement.
+    validations:
+      required: false
+  - type: textarea
+    id: systemes
+    attributes:
+      label: Systèmes touchés
+      description: packages/core, packages/infrastructure, api-nest, web-next, web-angular, design-tokens, CI ou déploiement.
+    validations:
+      required: false
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Décisions prises
+      description: Arbitrages déjà tranchés par Romain, avec leur date.
+    validations:
+      required: false
+  - type: dropdown
+    id: theme
+    attributes:
+      label: Thème
+      options:
+        - domaine
+        - backend
+        - next
+        - angular
+        - design
+        - infra
+        - produit
+    validations:
+      required: false

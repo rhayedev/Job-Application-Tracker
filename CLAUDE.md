@@ -8,6 +8,7 @@ Conception complète : `docs/job-tracker-architecture.md`. Ce fichier ne résume
 - Seuls `api-nest` et `web-next` ont le droit d'importer `packages/core` et `packages/infrastructure`.
 - `packages/core` (domaine + use cases) a **zéro dépendance** à un framework (pas de Next.js, NestJS ou Angular dedans).
 - Si une tâche impliquerait qu'Angular importe le domaine directement : s'arrêter et le signaler, ne pas contourner la règle même "temporairement".
+- Garde-fou : ESLint refuse ces imports (`eslint.config.js`), vérifié par `scripts/ci/architecture-boundaries.test.mjs`. Ne jamais l'assouplir pour faire passer une tâche.
 
 ## TDD strict — non négociable
 
@@ -39,3 +40,27 @@ Conception complète : `docs/job-tracker-architecture.md`. Ce fichier ne résume
 ## Hors scope MVP (ne pas anticiper)
 
 - Pas d'authentification, pas de rôles, pas de champ `userId` "au cas où". Le point d'extension existe déjà via le pattern port/adapter — pas besoin de préparer quoi que ce soit maintenant.
+
+## Git et CI
+
+Détail : `docs/suivi-des-taches.md`.
+
+- Chaque tâche naît d'un ticket GitHub n°N (Project « Job Tracker »), avec un plan validé par Romain (label `plan-validé`). Branche `task/N-slug` tirée de `develop`, sous-branches `feat/N-sujet`, PR finale vers `develop` avec « Closes #N », release `develop` vers `main`. Merge, jamais rebase, pour mettre une branche de ticket à jour.
+- **Merge vers `develop` ou `main` : accord explicite de Romain, PR par PR** (`develop` déploie en dev, `main` en production). Merge libre vers `task/**` quand la CI est verte et les remarques traitées. Jamais de push direct sur `develop` ou `main`, sauf l'avance de `develop` faite par `scripts/pr/merge.sh` après une release.
+- Toute remarque de `claude[bot]`, suggestions comprises, est appliquée ou justifiée en réponse (`/remarques`).
+- Dépôt public : jamais de job de PR sur un runner self-hosted, jamais de donnée d'une vraie candidature dans un ticket, une PR ou un test.
+- Identifiants en anglais ; commits, PR, tickets et documentation en français.
+
+## Commandes
+
+```bash
+pnpm lint && pnpm format:check && pnpm typecheck
+pnpm test            # tous les packages (Storybook demande Chromium pour Playwright)
+pnpm test:scripts    # frontière hexagonale et scripts de PR
+pnpm build
+```
+
+## Pointeurs
+
+- Agents, modèles, parallélisation : `AGENTS.md`. Skills : `SKILLS.md`. Relecture : `REVIEW.md`.
+- Tickets, branches, merges : `docs/suivi-des-taches.md`. Décisions : `docs/decisions/`.

@@ -19,3 +19,6 @@ playwright/.cache/
 .idea/
 .DS_Store
 *.log
+
+.claude/worktrees/
+.claude/settings.local.json

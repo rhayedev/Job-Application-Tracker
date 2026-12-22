@@ -1,0 +1,121 @@
+name: Security Review
+
+# Relecture de sécurité consultative (AGENTS.md), en complément de
+# `pnpm audit` qui ne voit que les versions des dépendances. Seulement si un
+# chemin sensible change ; pas sur la release develop vers main, où /release
+# vérifie que chaque PR a eu sa relecture. Consignes dans scripts/agents/security-review.md.
+#
+# Dépôt public : jamais de `pull_request_target`, jamais de runner
+# self-hosted ici (docs/job-tracker-architecture.md § 13).
+# claude-code-action saute toute PR dont ce fichier diffère de sa version
+# sur main : après un changement ici, une release develop vers main.
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+    branches: [develop, "task/**"]
+    paths:
+      - "apps/api-nest/**"
+      - "apps/web-next/src/app/**"
+      - "apps/web-next/src/server/**"
+      - "apps/web-next/next.config.ts"
+      - "apps/web-angular/src/app/services/**"
+      - "packages/core/**"
+      - "packages/infrastructure/**"
+      - "infra/**"
+      - "docker-compose*.yml"
+      - "**/Dockerfile"
+      - "scripts/**"
+      - ".github/workflows/**"
+      - "**/package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+
+# Une seule relecture par PR : un nouveau push annule la précédente.
+concurrency:
+  group: security-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  security-review:
+    # Pas de relecture des brouillons (elle tourne au passage en prête),
+    # jamais de code venant d'un fork (dépôt public : tout le monde
+    # peut en ouvrir un).
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # 90 s au plus en temps normal ; au-delà, l'installation est figée.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    steps:
+      # Horodatage du début : la dernière étape ne compte que les
+      # commentaires publiés par ce passage.
+      - name: Noter le début de la relecture
+        id: started
+        run: echo "at=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Lire les consignes de l'agent
+        id: instructions
+        run: scripts/agents/read-instructions.sh scripts/agents/security-review.md
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            ${{ steps.instructions.outputs.body }}
+
+          # Opus 5.6, effort élevé : une faille ratée coûte des secrets ou la
+          # production (AGENTS.md § Les agents).
+          claude_args: |
+            --model claude-opus-5-6
+            --effort high
+            --allowedTools "Read,Grep,Glob,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
+
+      # Une relecture qui n'a rien publié ne doit pas être verte : la
+      # consigne impose une synthèse titrée « Relecture de sécurité
+      # (consultative) » à chaque passage. En ligne plutôt que dans un
+      # script : ce fichier doit être identique à celui de main, ce qui ne
+      # vaut pas pour un script du checkout de la PR.
+      - name: Vérifier qu'une relecture a été publiée
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          STARTED_AT: ${{ steps.started.outputs.at }}
+          WORKFLOW_PATH: .github/workflows/security-review.yml
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          bot='.user.type == "Bot" and (.user.login | test("^(claude|github-actions)"))'
+          recent=".created_at >= \"$STARTED_AT\""
+          title='.body | test("relecture de s[ée]curit[ée].{0,3}consultative"; "i")'
+          summaries="$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?since=$STARTED_AT&per_page=100" \
+            --jq ".[] | select($bot and $recent and ($title)) | .html_url")"
+          inline="$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/comments?since=$STARTED_AT&per_page=100" \
+            --jq ".[] | select($bot and $recent) | .id" | wc -l | tr -d ' ')"
+          if [[ -z "$summaries" ]]; then
+            # Workflow différent de celui de la branche par défaut : l'action
+            # s'est ignorée elle-même. Avertissement, pas échec, pour ne pas
+            # bloquer la PR qui corrige le workflow.
+            if ! gh api -H "Accept: application/vnd.github.raw" \
+                "repos/$GITHUB_REPOSITORY/contents/$WORKFLOW_PATH?ref=$DEFAULT_BRANCH" 2>/dev/null \
+                | cmp -s - "$WORKFLOW_PATH"; then
+              echo "::warning title=Relecture non exécutée::$WORKFLOW_PATH diffère de sa version sur $DEFAULT_BRANCH : claude-code-action ignore le passage jusqu'à la release. Cette PR n'a pas été relue."
+              exit 0
+            fi
+            echo "::error title=Relecture non publiée::Aucune synthèse « Relecture de sécurité (consultative) » depuis $STARTED_AT ($inline remarque(s) en ligne). Voir le journal de claude-code-action (jeton, application GitHub Claude, outil refusé)."
+            exit 1
+          fi
+          echo "Synthèse publiée : $summaries"
+          echo "Remarques en ligne publiées : $inline"
