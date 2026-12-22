@@ -9,6 +9,9 @@
 #   ticket en plusieurs fois ; « Closes » des seuls
 #   sous-tickets), la branche est conservée sur origin et en local, pour
 #   les PR feat/N-… suivantes ;
+# - de main vers develop (remise à jour de develop) : commit de merge, un
+#   squash laisserait develop en retard sur main ; main n'est jamais
+#   supprimée, ni sur origin ni en local ;
 # - vers main : commit de merge (release, seule develop est acceptée), puis
 #   develop avance sur ce commit : main est protégée en mode strict, sans
 #   cela la release suivante serait « en retard » et refusée. Avance rapide
@@ -90,7 +93,7 @@ ci_failure="$(jq -r 'map(select(.name=="ci")) as $ci
 # suppression de la branche de tête et des tickets à fermer.
 closing="$(closing_issue_numbers "$(jq -r '.body // ""' <<<"$info")")"
 # Branche de tête supprimée (sur origin, puis en local) : vrai partout sauf
-# livraison partielle vers develop et release vers main.
+# livraison partielle vers develop, main vers develop et release vers main.
 delete_head=true
 # Livraison partielle vers develop (vide si finale) : tête task/N-… dont le
 # ticket N n'est pas cité par « Closes » (une PR qui ne ferme que des
@@ -108,7 +111,10 @@ merge_pr() {
   gh pr merge "$pr" --repo "$repo" --match-head-commit "$head_oid" "$@"
 }
 case "$base" in
-  develop) if [[ -z "$partial" ]]; then
+  develop) if [[ "$head" == "main" ]]; then
+             delete_head=false
+             merge_pr --merge
+           elif [[ -z "$partial" ]]; then
              merge_pr --squash --delete-branch
            else
              delete_head=false
