@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # Attend la fin de tous les checks d'une PR et imprime, au fil de l'eau,
 # chaque check terminé et chaque nouvelle remarque de relecture (bots).
 # Utilisé par le release-agent (.claude/agents/release-agent.md) à la place
@@ -10,7 +11,8 @@
 #   l'ouverture, seul celui du push de la branche peut exister ;
 # - 1 si un check a échoué (message sur stdout), ou s'il est impossible de
 #   conclure (message sur stderr) : ci de la PR sauté, ou pas encore apparu
-#   après le délai donné, compté depuis le lancement ;
+#   après le délai donné, compté depuis le lancement ; ou gh en panne trois
+#   fois de suite, son erreur est affichée ;
 # - 2 si tout est vert mais qu'une relecture ne s'est pas exécutée
 #   (claude-code-action saute une PR dont le workflow diffère de celui de
 #   main : le check reste vert, seule une annotation le dit) ou que ses
@@ -18,6 +20,14 @@
 #
 #   scripts/pr/wait-checks.sh <numéro de PR> [intervalle en s, défaut 60] [délai d'apparition de ci en s, défaut 600]
 set -euo pipefail
+
+# gh_capture.
+# shellcheck source=lib/project-status.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/project-status.sh"
+
+# Échecs de suite de gh pr checks avant d'abandonner : un seul peut être une
+# coupure passagère.
+max_failures=3
 pr="${1:?numéro de PR}"
 interval="${2:-60}"
 appear_limit="${3:-600}"
@@ -38,8 +48,31 @@ missing_reviews() {
   done < <(jq -r '.[] | select(.bucket=="pass" and (.name=="review" or .name=="security-review"))
     | [.name, (.link | split("/") | last)] | @tsv' <<<"$1")
 }
+# Pose $checks (tableau JSON). Le code de sortie de gh pr checks ne dit pas
+# s'il est en panne : il peut être non nul avec des checks en attente ou
+# rouges, et l'est quand la PR n'a encore aucun check. Une liste lisible, ou
+# ce dernier message, est donc une réponse ; tout le reste est une panne :
+# rend 1 et pose $gh_err.
+read_checks() {
+  gh_capture pr checks "$pr" --json name,bucket,event,link || true
+  if [[ -n "$gh_out" ]] && jq -e 'type == "array"' <<<"$gh_out" >/dev/null 2>&1; then
+    checks="$gh_out"
+  elif grep -q "no checks reported" <<<"$gh_err"; then
+    checks='[]'
+  else
+    gh_err="${gh_err:-réponse illisible : ${gh_out:0:200}}"; return 1
+  fi
+}
+failures=0
 while true; do
-  checks="$(gh pr checks "$pr" --json name,bucket,event,link 2>/dev/null || echo '[]')"
+  if ! read_checks; then
+    failures=$((failures + 1))
+    if ((failures >= max_failures)); then
+      echo "PR #$pr : gh pr checks a échoué $failures fois de suite : $gh_err" >&2; exit 1
+    fi
+    sleep "$interval"; continue
+  fi
+  failures=0
   cur="$(jq -r '.[] | select(.bucket!="pending") | "check \(.name): \(.bucket)"' <<<"$checks" | sort)"
   comm -13 <(echo "$prev") <(echo "$cur")
   prev="$cur"
