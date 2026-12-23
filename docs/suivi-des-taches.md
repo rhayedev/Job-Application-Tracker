@@ -64,11 +64,11 @@ Les scripts ont leurs tests (`scripts/pr/pr-scripts.test.mjs`, `pnpm test:script
 
 ## Vérifications par type de PR
 
-| PR                        | CI (`ci.yml`) | Relecture de code | Relecture de sécurité                          | Au merge                               |
-| ------------------------- | ------------- | ----------------- | ---------------------------------------------- | -------------------------------------- |
-| `feat/N-…` vers `task/**` | oui           | oui               | si un chemin sensible change                   | rien                                   |
-| `task/N-…` vers `develop` | oui           | oui               | si un chemin sensible change                   | déploiement en dev                     |
-| `develop` vers `main`     | oui           | oui               | non : `/release` vérifie que chaque PR l'a eue | déploiement en production, puis en dev |
+| PR                        | CI (`ci.yml`) | Relecture de code | Relecture de sécurité                          | Au merge                                                |
+| ------------------------- | ------------- | ----------------- | ---------------------------------------------- | ------------------------------------------------------- |
+| `feat/N-…` vers `task/**` | oui           | oui               | si un chemin sensible change                   | rien                                                    |
+| `task/N-…` vers `develop` | oui           | oui               | si un chemin sensible change                   | déploiement en dev                                      |
+| `develop` vers `main`     | oui           | oui               | non : `/release` vérifie que chaque PR l'a eue | déploiement en production et en dev, sans ordre garanti |
 
 La relecture tourne à l'ouverture, au passage en prête et à chaque push d'une PR prête, sauf si la PR ne touche que `docs/`. Les deux relectures sautent toute PR dont leur workflow diffère de la version de `main` (garde de `claude-code-action`) : après un changement de workflow, une release `develop` vers `main`. D'ici là, la relecture se fait en local (`/cloture` § 5).
 
