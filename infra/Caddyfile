@@ -2,6 +2,8 @@
 # Caddy gère automatiquement le TLS (Let's Encrypt) pour chaque bloc ci-dessous.
 # Les noms utilisés en reverse_proxy (ex. web-next-prod:3000) sont les noms des
 # services Docker Compose du même réseau `edge` — résolus par le DNS interne Docker.
+# La limitation de débit d'api-nest lit l'adresse transmise par Caddy : toute
+# option `trusted_proxies` ici demande de revoir `trust proxy` (configure-app.ts).
 
 # --- Prod ---
 

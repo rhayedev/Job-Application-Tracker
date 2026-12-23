@@ -118,6 +118,9 @@ importers:
       jest:
         specifier: ^30.4.2
         version: 30.4.2(@types/node@26.0.1)
+      mongodb-memory-server:
+        specifier: ^11.6.0
+        version: 11.6.0(bare-buffer@3.7.4)(socks@2.8.9)
       supertest:
         specifier: ^7.2.2
         version: 7.2.2

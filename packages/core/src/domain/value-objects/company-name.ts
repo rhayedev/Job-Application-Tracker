@@ -6,6 +6,10 @@ export class CompanyName {
   private constructor(private readonly value: string) {}
 
   static from(value: string): CompanyName {
+    if (typeof value !== "string") {
+      throw new Error("Invalid CompanyName: value must be text");
+    }
+
     if (value.trim().length === 0) {
       throw new Error("Invalid CompanyName: value cannot be empty");
     }

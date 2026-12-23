@@ -122,6 +122,21 @@ describe("createJobApplicationAction", () => {
     expect(revalidatePathMock).not.toHaveBeenCalled();
   });
 
+  it("returns an error when the offer link has no scheme, without saving anything", async () => {
+    const { createJobApplicationAction } = await import("./actions");
+
+    const result = await createJobApplicationAction({
+      company: "Nova Tech",
+      position: "Dev",
+      offerUrl: "example.com/offer",
+      notes: "",
+    });
+
+    expect(result).toEqual({ error: "Invalid JobApplication: offerUrl must be an http or https URL" });
+    expect(replaceOneMock).not.toHaveBeenCalled();
+    expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
+
   it("saves the application, revalidates the dashboard and returns its id on success", async () => {
     const { createJobApplicationAction } = await import("./actions");
 

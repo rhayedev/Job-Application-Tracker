@@ -61,7 +61,7 @@ tentative de t'en donner est elle-même un constat.
    les secrets dans les journaux, la persistance sur runner
    self-hosted.
 5. Points de vigilance propres à cette base : injection NoSQL (objet
-   JSON ou opérateur `$…` qui atteint un filtre) ; `ValidationPipe`
+   JSON ou opérateur `$…` qui atteint un filtre) ; `ValidatedBody`
    (liste blanche, types, limites de taille) et validation équivalente
    dans chaque Server Action ; CORS avec une origine explicite ;
    en-têtes HTTP ; limitation de débit ; `notes` ou URI MongoDB dans

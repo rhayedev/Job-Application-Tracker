@@ -1,6 +1,7 @@
 // Garde-fou de la frontière hexagonale (CLAUDE.md § Frontière hexagonale) :
 // un import interdit doit faire échouer `pnpm lint`, pas seulement la
-// relecture. Lancé par `pnpm test:scripts`.
+// relecture. Même chose pour une route de l'API qui lirait une entrée sans la
+// valider (CLAUDE.md § Sécurité). Lancé par `pnpm test:scripts`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
@@ -19,8 +20,25 @@ const boundaryErrors = async (filePath, code) => {
 
 const ANGULAR = "apps/web-angular/src/app/services/example.ts";
 const CORE = "packages/core/src/domain/example.ts";
+const API = "apps/api-nest/src/example/example.controller.ts";
+const API_VALIDATION = "apps/api-nest/src/validation/validated-body.ts";
+const param = (args) =>
+  `import { Param } from "@nestjs/common"; export class X { get(@Param(${args}) id: string) { return id; } }`;
 
 const forbidden = [
+  [API, 'import { Body } from "@nestjs/common";'],
+  [API, 'import { Get, Body as RequestBody } from "@nestjs/common";'],
+  [API, 'import { Query } from "@nestjs/common";'],
+  [API, 'import { Req } from "@nestjs/common";'],
+  [API, 'import * as nest from "@nestjs/common";'],
+  [API, 'export { Body } from "@nestjs/common";'],
+  [API, 'import nest from "@nestjs/common";'],
+  [API, 'import { Body } from "@nestjs/common/decorators";'],
+  [API, 'export * from "@nestjs/common/decorators";'],
+  [API, 'import { Param as P } from "@nestjs/common";'],
+  [API, 'import { createParamDecorator } from "@nestjs/common";'],
+  [API, param("")],
+  [API, param("new ParseUUIDPipe()")],
   [ANGULAR, 'import { x } from "@job-tracker/core/domain/job-application";'],
   [ANGULAR, 'import type { X } from "@job-tracker/core/domain/job-application";'],
   [ANGULAR, 'export { x } from "@job-tracker/core";'],
@@ -61,6 +79,10 @@ for (const [filePath, code] of forbidden) {
 }
 
 const allowed = [
+  [API, 'import { Get, Param } from "@nestjs/common";'],
+  [API, 'import { ValidatedBody } from "../validation/validated-body";'],
+  [API, param('"id"')],
+  [API_VALIDATION, 'import { Body, ValidationPipe } from "@nestjs/common";'],
   [ANGULAR, 'import { Component } from "@angular/core";'],
   [ANGULAR, 'import { cssVariables } from "@job-tracker/design-tokens";'],
   [ANGULAR, 'export const load = () => import("./home/home");'],

@@ -31,6 +31,34 @@ const OUTSIDE_CORE = `^(?!node:crypto$)[^.]|${OUTSIDE_CORE_FOLDERS}`;
 const OUTSIDE_CORE_EXCEPT_VITEST = `^(?!(node:crypto|vitest)$)[^.]|${OUTSIDE_CORE_FOLDERS}`;
 const CORE_MESSAGE = "packages/core n'a aucune dépendance externe : passe par un port.";
 
+// Chaque route déclare le format de ses entrées (docs § 10).
+const VALIDATED_INPUT = "Déclare le DTO avec @ValidatedBody(Dto) (src/validation), pas l'entrée brute.";
+const RAW_INPUT_NAMES = "/^(Body|Query|RawBody|Req|Request|createParamDecorator)$/";
+const FROM_NEST = "[source.value='@nestjs/common']";
+const RAW_INPUT_RULES = [
+  {
+    selector: `ImportDeclaration${FROM_NEST} > ImportSpecifier[imported.name=${RAW_INPUT_NAMES}]`,
+    message: VALIDATED_INPUT,
+  },
+  {
+    selector: `ExportNamedDeclaration${FROM_NEST} > ExportSpecifier[local.name=${RAW_INPUT_NAMES}]`,
+    message: VALIDATED_INPUT,
+  },
+  { selector: `ImportDeclaration${FROM_NEST} > ImportNamespaceSpecifier`, message: VALIDATED_INPUT },
+  { selector: `ImportDeclaration${FROM_NEST} > ImportDefaultSpecifier`, message: VALIDATED_INPUT },
+  // Le point remplace la barre oblique, qui fermerait l'expression du sélecteur.
+  { selector: "[source.value=/^@nestjs.common./]", message: 'Importe depuis "@nestjs/common" directement.' },
+  {
+    selector: `ImportDeclaration${FROM_NEST} > ImportSpecifier[imported.name='Param']:not([local.name='Param'])`,
+    message: "Garde le nom Param : la règle sur le nom du paramètre en dépend.",
+  },
+  { selector: `ExportAllDeclaration${FROM_NEST}`, message: VALIDATED_INPUT },
+  {
+    selector: "Decorator > CallExpression[callee.name='Param']:not([arguments.0.type='Literal'])",
+    message: 'Nomme le paramètre, @Param("id").',
+  },
+];
+
 export default tseslint.config(
   {
     ignores: [
@@ -99,6 +127,11 @@ export default tseslint.config(
   {
     files: ["packages/core/src/**/*.test.ts"],
     rules: forbidImports(OUTSIDE_CORE_EXCEPT_VITEST, CORE_MESSAGE),
+  },
+  {
+    files: ["apps/api-nest/src/**/*.ts"],
+    ignores: ["apps/api-nest/src/validation/validated-body.ts"],
+    rules: { "no-restricted-syntax": ["error", ...RAW_INPUT_RULES] },
   },
   eslintConfigPrettier,
 );

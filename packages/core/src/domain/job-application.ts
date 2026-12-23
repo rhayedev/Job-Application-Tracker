@@ -34,6 +34,12 @@ const VALID_TRANSITIONS: Record<ApplicationStatus, ApplicationStatus[]> = {
 
 const STATUSES_ALLOWING_FOLLOW_UP: ApplicationStatus[] = ["application_sent", "follow_up_sent"];
 
+const POSITION_MAX_LENGTH = 200;
+const NOTES_MAX_LENGTH = 5000;
+const OFFER_URL_MAX_LENGTH = 2048;
+const HTTP_URL_PATTERN = /^https?:\/\//i;
+const CONTROL_CHARACTER = /\p{Cc}/u;
+
 export const APPLICATION_STATUSES = Object.keys(VALID_TRANSITIONS) as ApplicationStatus[];
 
 type JobApplicationProps = {
@@ -50,6 +56,41 @@ type JobApplicationProps = {
 
 export type JobApplicationSnapshot = JobApplicationProps;
 
+// Values come from outside, so the declared types are not trusted at runtime.
+// The errors name the field, never its value: `notes` must not reach a log.
+function assertText(field: string, value: unknown, maxLength: number): void {
+  if (typeof value !== "string") {
+    throw new Error(`Invalid JobApplication: ${field} must be text`);
+  }
+
+  if (value.length > maxLength) {
+    throw new Error(`Invalid JobApplication: ${field} exceeds ${maxLength} characters`);
+  }
+}
+
+function assertValidDate(field: string, value: unknown): void {
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+    throw new Error(`Invalid JobApplication: ${field} must be a valid date`);
+  }
+}
+
+function normalizeOfferUrl(value: string | null | undefined): string | null {
+  const offerUrl = value ?? "";
+  assertText("offerUrl", offerUrl, OFFER_URL_MAX_LENGTH);
+
+  const trimmed = offerUrl.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+
+  // The pattern is needed on top of the parser, which accepts "https:offer" and ignores line breaks.
+  if (!HTTP_URL_PATTERN.test(trimmed) || CONTROL_CHARACTER.test(trimmed) || !URL.canParse(trimmed)) {
+    throw new Error("Invalid JobApplication: offerUrl must be an http or https URL");
+  }
+
+  return trimmed;
+}
+
 export class JobApplication {
   private constructor(private readonly props: JobApplicationProps) {}
 
@@ -64,14 +105,23 @@ export class JobApplication {
     },
     now: Date,
   ): JobApplication {
+    assertValidDate("now", now);
+
+    assertText("position", params.position, POSITION_MAX_LENGTH);
     if (params.position.trim().length === 0) {
       throw new Error("Invalid JobApplication: position cannot be empty");
     }
 
     const applicationDate = params.applicationDate ?? null;
-    if (applicationDate !== null && applicationDate.getTime() > now.getTime()) {
-      throw new Error("Invalid JobApplication: applicationDate cannot be in the future");
+    if (applicationDate !== null) {
+      assertValidDate("applicationDate", applicationDate);
+      if (applicationDate.getTime() > now.getTime()) {
+        throw new Error("Invalid JobApplication: applicationDate cannot be in the future");
+      }
     }
+
+    const notes = params.notes ?? "";
+    assertText("notes", notes, NOTES_MAX_LENGTH);
 
     return new JobApplication({
       id: params.id,
@@ -80,8 +130,8 @@ export class JobApplication {
       status: "to_contact",
       applicationDate,
       nextFollowUp: null,
-      offerUrl: params.offerUrl ?? null,
-      notes: params.notes ?? "",
+      offerUrl: normalizeOfferUrl(params.offerUrl),
+      notes,
       history: [],
     });
   }
@@ -111,6 +161,8 @@ export class JobApplication {
       throw new Error(`Invalid transition: ${this.props.status} → ${newStatus}`);
     }
 
+    assertValidDate("now", now);
+
     const change: StatusChange = {
       previousStatus: this.props.status,
       newStatus,
@@ -131,6 +183,8 @@ export class JobApplication {
     if (!STATUSES_ALLOWING_FOLLOW_UP.includes(this.props.status)) {
       throw new Error(`Invalid JobApplication: cannot plan a follow-up while status is ${this.props.status}`);
     }
+
+    assertValidDate("nextFollowUp", date);
 
     return new JobApplication({ ...this.props, nextFollowUp: date });
   }

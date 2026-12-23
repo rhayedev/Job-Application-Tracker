@@ -18,11 +18,22 @@ describe("PlanFollowUpDto (invalid cases)", () => {
 
     expect(errors.some((error) => error.property === "date")).toBe(true);
   });
+
+  it.each(["2027-02-30", "2027-04-31", "2027-02-29T10:00:00.000Z"])(
+    "rejects %s, which does not exist in the calendar",
+    async (date) => {
+      const dto = plainToInstance(PlanFollowUpDto, { date });
+
+      const errors = await validate(dto);
+
+      expect(errors.some((error) => error.property === "date")).toBe(true);
+    },
+  );
 });
 
 describe("PlanFollowUpDto (valid cases)", () => {
-  it("accepts a valid ISO 8601 date string", async () => {
-    const dto = plainToInstance(PlanFollowUpDto, { date: "2026-07-24" });
+  it.each(["2026-07-24", "2028-02-29", "2026-07-24T10:00:00.000Z"])("accepts %s", async (date) => {
+    const dto = plainToInstance(PlanFollowUpDto, { date });
 
     const errors = await validate(dto);
 
