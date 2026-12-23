@@ -12,7 +12,7 @@ Un fichier JSON par corps de réponse d'`api-nest`, pour que les clients qui n'i
 ## Qui les lit
 
 - `apps/api-nest/src/contract-examples.http.spec.ts` les compare aux réponses de l'application et échoue s'ils divergent.
-- Les tests des clients, par chemin relatif : ce dossier n'a pas de `package.json`.
+- Les tests de `web-angular`, à venir, les importeront par chemin relatif : ce dossier n'a pas de `package.json`.
 
 ## Erreurs
 
