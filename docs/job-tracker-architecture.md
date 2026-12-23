@@ -509,7 +509,7 @@ Deux jobs, chacun gated par un [Environment GitHub](https://docs.github.com/acti
 - **`deploy-prod`** (`if: github.ref == 'refs/heads/main'`, `environment: production`) : `docker compose -f docker-compose.prod.yml up -d --build`.
 - **`deploy-dev`** (`if: github.ref == 'refs/heads/develop'`, `environment: development`) : `scripts/ci/check-access.sh`, puis `docker compose -f docker-compose.dev.yml up -d --build`.
 
-Un job n'est vert que si tous ses conteneurs sont sains. Celui de `cloudflared` l'est quand le tunnel est connecté. En dev, chaque adresse publique doit d'abord renvoyer vers la page d'authentification de Cloudflare Access : l'application n'a pas de connexion. Sinon, le déploiement s'arrête et le tunnel est coupé. Ce contrôle ne dit pas qui est autorisé : la règle Access ne doit accepter que l'adresse e-mail du propriétaire.
+Un job n'est vert que si tous ses conteneurs sont sains. Celui de `cloudflared` l'est quand le tunnel est connecté. En dev, chaque adresse publique doit d'abord renvoyer vers la page d'authentification de Cloudflare Access : l'application n'a pas de connexion. Sinon, le déploiement s'arrête et le tunnel est coupé. Il le reste, même après une simple panne réseau, jusqu'à ce qu'un déploiement relancé réussisse. Ce contrôle ne dit pas qui est autorisé : la règle Access ne doit accepter que l'adresse e-mail du propriétaire.
 
 Pas de registre d'images (ghcr.io) : le runner tourne déjà sur la machine cible, construire et déployer sont la même étape.
 

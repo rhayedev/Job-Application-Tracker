@@ -80,7 +80,7 @@ jobs:
           scripts/ci/check-access.sh \
             dev-next-job-app-tracker.romainh-craft.com \
             dev-api-job-app-tracker.romainh-craft.com || {
-            docker compose -f docker-compose.dev.yml stop cloudflared-dev
+            CLOUDFLARE_TUNNEL_TOKEN=unused docker compose -f docker-compose.dev.yml stop cloudflared-dev
             exit 1
           }
 
