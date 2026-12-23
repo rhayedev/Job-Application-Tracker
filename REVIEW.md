@@ -27,4 +27,4 @@ Ce qu'un relecteur vérifie dans ce dépôt, lu par `/code-review`, par les skil
 ## Contexte utile
 
 - Commandes : `CLAUDE.md` § Commandes.
-- Zones sensibles : `packages/infrastructure`, `apps/api-nest`, les Server Actions d'`apps/web-next`, `.github/workflows/`, `infra/`, `docker-compose*.yml`.
+- Zones sensibles : `packages/infrastructure`, `apps/api-nest`, les Server Actions d'`apps/web-next`, `.github/workflows/`, `docker-compose*.yml`.

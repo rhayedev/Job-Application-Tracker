@@ -72,6 +72,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # L'application n'a pas de connexion : la dev reste derrière Cloudflare
+      # Access. Access répond avant le tunnel, donc le contrôle passe avant le
+      # démarrage ; s'il échoue, le tunnel déjà en place est coupé.
+      - name: Check public access requires authentication
+        run: |
+          scripts/ci/check-access.sh \
+            dev-next-job-app-tracker.romainh-craft.com \
+            dev-api-job-app-tracker.romainh-craft.com || {
+            docker compose -f docker-compose.dev.yml stop cloudflared-dev
+            exit 1
+          }
+
       - name: Deploy dev stack
         run: docker compose -f docker-compose.dev.yml up -d --build
 
@@ -102,13 +114,6 @@ jobs:
             docker compose -f docker-compose.dev.yml logs "$s" --tail=100
           done
           exit 1
-
-      # L'application n'a pas de connexion : la dev reste derrière Cloudflare Access.
-      - name: Check public access requires authentication
-        run: >-
-          scripts/ci/check-access.sh
-          dev-next-job-app-tracker.romainh-craft.com
-          dev-api-job-app-tracker.romainh-craft.com
 
       - name: Prune stale Docker build cache and images
         if: always()

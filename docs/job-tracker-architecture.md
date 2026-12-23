@@ -507,9 +507,9 @@ Un seul niveau de sous-domaine, `dev-next-…` et non `dev.next-…` : le certif
 Deux jobs, chacun gated par un [Environment GitHub](https://docs.github.com/actions/deployment/targeting-different-environments/using-environments-for-deployment) qui porte ses propres secrets :
 
 - **`deploy-prod`** (`if: github.ref == 'refs/heads/main'`, `environment: production`) : `docker compose -f docker-compose.prod.yml up -d --build`.
-- **`deploy-dev`** (`if: github.ref == 'refs/heads/develop'`, `environment: development`) : `docker compose -f docker-compose.dev.yml up -d --build`, puis `scripts/ci/check-access.sh`.
+- **`deploy-dev`** (`if: github.ref == 'refs/heads/develop'`, `environment: development`) : `scripts/ci/check-access.sh`, puis `docker compose -f docker-compose.dev.yml up -d --build`.
 
-Un job n'est vert que si tous ses conteneurs sont sains. Celui de `cloudflared` l'est quand le tunnel est connecté. En dev, chaque adresse publique doit en plus renvoyer vers la page d'authentification de Cloudflare Access : l'application n'a pas de connexion, une adresse ouverte à tous fait échouer le déploiement.
+Un job n'est vert que si tous ses conteneurs sont sains. Celui de `cloudflared` l'est quand le tunnel est connecté. En dev, chaque adresse publique doit d'abord renvoyer vers la page d'authentification de Cloudflare Access : l'application n'a pas de connexion. Sinon, le déploiement s'arrête et le tunnel est coupé. Ce contrôle ne dit pas qui est autorisé : la règle Access ne doit accepter que l'adresse e-mail du propriétaire.
 
 Pas de registre d'images (ghcr.io) : le runner tourne déjà sur la machine cible, construire et déployer sont la même étape.
 
@@ -524,7 +524,7 @@ Pas de registre d'images (ghcr.io) : le runner tourne déjà sur la machine cibl
 | `WEB_ANGULAR_ORIGIN`                          | ✅                  | ✅                            | CORS `api-nest-*`                                         |
 | `CLOUDFLARE_TUNNEL_TOKEN`                     | ✅ (tunnel de prod) | ✅ (tunnel de dev, différent) | conteneur `cloudflared-*`                                 |
 
-Le jeton d'un tunnel permet à qui le détient de recevoir son trafic : au moindre doute, le renouveler dans le tableau de bord Cloudflare.
+Le jeton d'un tunnel permet à qui le détient de recevoir son trafic : au moindre doute, le renouveler dans le tableau de bord Cloudflare **en déconnectant les connecteurs existants**, puis redéployer.
 
 ### Installer le runner self-hosted
 
@@ -559,6 +559,14 @@ Un tunnel par environnement, piloté depuis le tableau de bord Cloudflare :
 - Aucun port redirigé sur le routeur, aucun port publié par Docker Compose (vérifié par `scripts/ci/check-access.test.mjs`)
 - MongoDB (prod et dev) reste sur son réseau Docker interne respectif, jamais sur le réseau du tunnel ni accessible depuis l'autre environnement
 - La dev est réservée à son propriétaire par Cloudflare Access ; l'accès à la prod reste à décider avant sa mise en service
+
+### Bascule depuis Caddy (une seule fois, sur la VM de dev)
+
+Après le premier déploiement vert, et dans cet ordre. `docker compose up` ne retire pas les services disparus, et `--remove-orphans` est exclu : dev et prod portent le même nom de projet Compose.
+
+1. `docker rm -f job-application-tracker-caddy-1 job-application-tracker-cloudflare-ddns-1`, puis `docker network rm edge`. Jamais `docker compose down -v`, qui effacerait la base.
+2. Dans Cloudflare, supprimer les anciens enregistrements A (ceux de prod bloqueraient les adresses du tunnel de prod) et révoquer l'ancien jeton d'API.
+3. Supprimer les secrets `CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_DOMAINS` de l'Environment `development`, et les redirections 80 et 443 du routeur.
 
 ### Ce qui reste à faire de ton côté avant que `deploy.yml` fonctionne
 
