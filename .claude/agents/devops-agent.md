@@ -1,6 +1,6 @@
 ---
 name: devops-agent
-description: CI et chaîne de livraison de Job Tracker. Workflows .github/workflows, scripts/, Dockerfiles, docker-compose, Caddy, runners self-hosted dev et prod. Transversal.
+description: CI et chaîne de livraison de Job Tracker. Workflows .github/workflows, scripts/, Dockerfiles, docker-compose, tunnel Cloudflare, runners self-hosted dev et prod. Transversal.
 model: claude-opus-5-6
 effort: high
 tools: Read, Edit, Write, Bash, Grep, Glob

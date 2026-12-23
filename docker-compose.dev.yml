@@ -1,4 +1,23 @@
 services:
+  # Seule entrée depuis Internet : connexion sortante vers Cloudflare, aucun port
+  # publié. Les adresses et leurs services sont déclarés dans le tableau de bord
+  # Cloudflare (docs/job-tracker-architecture.md, section 13).
+  cloudflared-dev:
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?jeton du tunnel absent}
+      TUNNEL_METRICS: 127.0.0.1:20241
+    networks:
+      - dev-edge
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   mongo-dev:
     image: mongo:7
     restart: unless-stopped
@@ -31,7 +50,7 @@ services:
       WEB_ANGULAR_ORIGIN: ${WEB_ANGULAR_ORIGIN}
       NODE_ENV: development
     networks:
-      - edge
+      - dev-edge
       - dev-internal
 
   web-next-dev:
@@ -48,16 +67,15 @@ services:
       NODE_ENV: production
       PORT: 3000
     networks:
-      - edge
+      - dev-edge
       - dev-internal
 
   # web-angular-dev : pas encore de code applicatif (apps/web-angular/src est vide, cf. README "Angular à venir").
-  # À activer une fois l'app démarrée : Dockerfile + service ici + route dans infra/Caddyfile
-  # (dev.ng-job-app-tracker.romainh-craft.com, actuellement commentée).
+  # À activer une fois l'app démarrée : Dockerfile + service ici + adresse dans le tunnel
+  # (dev-ng-job-app-tracker.romainh-craft.com).
 
 networks:
-  edge:
-    external: true
+  dev-edge:
   dev-internal:
 
 volumes:

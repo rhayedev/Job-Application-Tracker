@@ -68,7 +68,7 @@ labels=(
   "thème:next|BFDADC|apps/web-next : React, Server Actions, Storybook"
   "thème:angular|C2E0C6|apps/web-angular : client HTTP d'api-nest, Storybook"
   "thème:design|F9D0C4|packages/design-tokens, design system"
-  "thème:infra|FEF2C0|CI, déploiement, Docker, Caddy, runners"
+  "thème:infra|FEF2C0|CI, déploiement, Docker, tunnel, runners"
   "thème:produit|C5DEF5|Parcours, priorités, décisions produit"
   "priorité:haute|B60205|À traiter avant le reste"
   "priorité:normale|FBCA04|Dans l'ordre de la file"

@@ -440,7 +440,7 @@ Le frontend Angular consomme l'API NestJS via HTTP (décision de la section 6) �
 
 Même sans authentification, une API ouverte sans limite est un vecteur d'abus (spam de création de candidatures, déni de service basique). NestJS propose un module de throttling prêt à l'emploi (`@nestjs/throttler`) — quelques lignes suffisent pour un MVP.
 
-La limite est de 20 requêtes par minute, par route et par visiteur. L'adresse du visiteur vient du reverse proxy (`trust proxy`, dans `configure-app.ts`) : revoir ce réglage si un autre proxy est ajouté devant Caddy.
+La limite est de 20 requêtes par minute, par route et par visiteur. L'adresse du visiteur est la dernière de `X-Forwarded-For`, ajoutée par Cloudflare et transmise par `cloudflared` (`trust proxy`, dans `configure-app.ts`) : revoir ce réglage si un autre proxy s'intercale.
 
 ### Dépendances
 
@@ -483,11 +483,13 @@ Deux relectures consultatives par Claude s'y ajoutent sur les PR du dépôt, jam
 |          | Branche   | Domaine web-next                             | Domaine api-nest                            | Domaine web-angular                        | Base MongoDB                                   |
 | -------- | --------- | -------------------------------------------- | ------------------------------------------- | ------------------------------------------ | ---------------------------------------------- |
 | **Prod** | `main`    | `next-job-app-tracker.romainh-craft.com`     | `api-job-app-tracker.romainh-craft.com`     | `ng-job-app-tracker.romainh-craft.com`     | conteneur `mongo-prod`, réseau `prod-internal` |
-| **Dev**  | `develop` | `dev.next-job-app-tracker.romainh-craft.com` | `dev.api-job-app-tracker.romainh-craft.com` | `dev.ng-job-app-tracker.romainh-craft.com` | conteneur `mongo-dev`, réseau `dev-internal`   |
+| **Dev**  | `develop` | `dev-next-job-app-tracker.romainh-craft.com` | `dev-api-job-app-tracker.romainh-craft.com` | `dev-ng-job-app-tracker.romainh-craft.com` | conteneur `mongo-dev`, réseau `dev-internal`   |
 
-Les deux environnements tournent sur le **même home server**, isolés l'un de l'autre par des réseaux Docker internes distincts (`prod-internal` / `dev-internal`) — la base de dev ne peut pas atteindre la base de prod et inversement. Un unique réseau `edge` (partagé) relie Caddy à tous les conteneurs d'apps des deux environnements pour le reverse proxy.
+Les deux environnements tournent sur le **même home server**, isolés l'un de l'autre par des réseaux Docker internes distincts (`prod-internal` / `dev-internal`) — la base de dev ne peut pas atteindre la base de prod et inversement. Chaque environnement a son propre tunnel et son propre réseau (`prod-edge` / `dev-edge`) entre `cloudflared` et ses apps : rien n'est partagé.
 
-`web-angular` n'a qu'un socle (démarrage, routes, page d'accueil) et n'est pas déployée : ses blocs Caddy existent déjà mais sont **commentés**, son Dockerfile et ses services Docker Compose restent à écrire.
+Un seul niveau de sous-domaine, `dev-next-…` et non `dev.next-…` : le certificat gratuit de Cloudflare ne couvre pas le second.
+
+`web-angular` n'a qu'un socle (démarrage, routes, page d'accueil) et n'est pas déployée : son Dockerfile, ses services Docker Compose et ses adresses dans les tunnels restent à créer.
 
 ### CI (`ci.yml`) — sur GitHub-hosted runners
 
@@ -504,10 +506,10 @@ Les deux environnements tournent sur le **même home server**, isolés l'un de l
 
 Deux jobs, chacun gated par un [Environment GitHub](https://docs.github.com/actions/deployment/targeting-different-environments/using-environments-for-deployment) qui porte ses propres secrets :
 
-- **`deploy-prod`** (`if: github.ref == 'refs/heads/main'`, `environment: production`) : `docker compose -f docker-compose.edge.yml -f docker-compose.prod.yml up -d --build` — démarre/maintient à jour Caddy + le DDNS Cloudflare (infra partagée) **et** la stack prod.
-- **`deploy-dev`** (`if: github.ref == 'refs/heads/develop'`, `environment: development`) : `docker compose -f docker-compose.edge.yml -f docker-compose.dev.yml up -d --build` : démarre/maintient à jour Caddy + le DDNS **et** la stack dev.
+- **`deploy-prod`** (`if: github.ref == 'refs/heads/main'`, `environment: production`) : `docker compose -f docker-compose.prod.yml up -d --build`.
+- **`deploy-dev`** (`if: github.ref == 'refs/heads/develop'`, `environment: development`) : `scripts/ci/check-access.sh`, puis `docker compose -f docker-compose.dev.yml up -d --build`.
 
-Chaque job crée d'abord le réseau `edge` s'il n'existe pas, puis relance lui-même la stack `edge` : aucun des deux ne dépend de l'autre, et l'ordre des premiers déploiements est libre.
+Un job n'est vert que si tous ses conteneurs sont sains. Celui de `cloudflared` l'est quand le tunnel est connecté. En dev, chaque adresse publique doit d'abord renvoyer vers la page d'authentification de Cloudflare Access : l'application n'a pas de connexion. Sinon, le déploiement s'arrête et le tunnel est coupé. Il le reste, même après une simple panne réseau, jusqu'à ce qu'un déploiement relancé réussisse. Ce contrôle ne dit pas qui est autorisé : la règle Access ne doit accepter que l'adresse e-mail du propriétaire.
 
 Pas de registre d'images (ghcr.io) : le runner tourne déjà sur la machine cible, construire et déployer sont la même étape.
 
@@ -515,56 +517,64 @@ Pas de registre d'images (ghcr.io) : le runner tourne déjà sur la machine cibl
 
 ### Secrets par Environment GitHub
 
-| Secret                                        | `production`                               | `development`                 | Consommé par                                              |
-| --------------------------------------------- | ------------------------------------------ | ----------------------------- | --------------------------------------------------------- |
-| `MONGO_ROOT_USERNAME` / `MONGO_ROOT_PASSWORD` | ✅ (valeurs prod)                          | ✅ (valeurs dev, différentes) | `mongo-prod` / `mongo-dev`, construction de `MONGODB_URI` |
-| `MONGODB_DB_NAME`                             | ✅                                         | ✅                            | `api-nest-*`, `web-next-*`                                |
-| `WEB_ANGULAR_ORIGIN`                          | ✅                                         | ✅                            | CORS `api-nest-*`                                         |
-| `CLOUDFLARE_API_TOKEN`                        | ✅ (scope Zone.DNS Edit)                   | ✅                            | conteneur `cloudflare-ddns`                               |
-| `CLOUDFLARE_DOMAINS`                          | ✅ (liste les 6 sous-domaines, prod + dev) | ✅                            | conteneur `cloudflare-ddns`                               |
+| Secret                                        | `production`        | `development`                 | Consommé par                                              |
+| --------------------------------------------- | ------------------- | ----------------------------- | --------------------------------------------------------- |
+| `MONGO_ROOT_USERNAME` / `MONGO_ROOT_PASSWORD` | ✅ (valeurs prod)   | ✅ (valeurs dev, différentes) | `mongo-prod` / `mongo-dev`, construction de `MONGODB_URI` |
+| `MONGODB_DB_NAME`                             | ✅                  | ✅                            | `api-nest-*`, `web-next-*`                                |
+| `WEB_ANGULAR_ORIGIN`                          | ✅                  | ✅                            | CORS `api-nest-*`                                         |
+| `CLOUDFLARE_TUNNEL_TOKEN`                     | ✅ (tunnel de prod) | ✅ (tunnel de dev, différent) | conteneur `cloudflared-*`                                 |
 
-Les deux jobs lancent la stack `edge`, donc le DDNS : les secrets Cloudflare sont nécessaires dans les deux Environments.
+Le jeton d'un tunnel permet à qui le détient de recevoir son trafic : au moindre doute, le renouveler dans le tableau de bord Cloudflare **en déconnectant les connecteurs existants**, puis redéployer.
 
 ### Installer le runner self-hosted
 
 Dans GitHub : **Settings → Actions → Runners → New self-hosted runner**, suivre les instructions pour ton OS. Le runner s'installe comme un service qui interroge GitHub en continu (sortant uniquement — aucun port entrant à ouvrir pour ça).
 
-**Label obligatoire par environnement** : `deploy-prod` cible `runs-on: [self-hosted, prod]` et `deploy-dev` cible `runs-on: [self-hosted, dev]`. Enregistrer chaque runner avec le label correspondant (`--labels self-hosted,dev` pour le runner de la VM dev, `--labels self-hosted,prod` pour celui de la VM prod). Sans cette distinction, `runs-on: self-hosted` seul matche n'importe quel runner du repo — un runner dev peut alors hériter d'un job `deploy-prod` en attente et déployer la stack prod (Caddy, DDNS Cloudflare) sur la mauvaise machine.
+**Label obligatoire par environnement** : `deploy-prod` cible `runs-on: [self-hosted, prod]` et `deploy-dev` cible `runs-on: [self-hosted, dev]`. Enregistrer chaque runner avec le label correspondant (`--labels self-hosted,dev` pour le runner de la VM dev, `--labels self-hosted,prod` pour celui de la VM prod). Sans cette distinction, `runs-on: self-hosted` seul matche n'importe quel runner du repo — un runner dev peut alors hériter d'un job `deploy-prod` en attente et déployer la stack prod sur la mauvaise machine.
 
-### DNS : domaine chez amen.fr, gestion déléguée à Cloudflare
+### Accès public : tunnel Cloudflare
 
-Le domaine `romainh-craft.com` reste **enregistré chez amen.fr** — seule la gestion DNS est déléguée à **Cloudflare (plan Free, gratuit)** en changeant les serveurs de noms côté amen.fr. Les 6 sous-domaines restent en mode **"DNS only"** (non proxifiés) pour ne pas interférer avec le renouvellement automatique Let's Encrypt de Caddy (le mode proxifié intercepterait le challenge HTTP-01). Le conteneur `cloudflare-ddns` (image `favonia/cloudflare-ddns`, maintenue) garde les 6 enregistrements A à jour automatiquement, vu que l'IP publique du home server n'est probablement pas fixe.
-
-### Architecture réseau du home server
+Le domaine `romainh-craft.com` reste **enregistré chez amen.fr**, sa gestion DNS est déléguée à **Cloudflare (plan Free)**. L'accès passe par un tunnel plutôt que par des ports ouverts sur la box : l'adresse IPv4 de la connexion peut être partagée entre abonnés, et les ports 80 et 443 ne sont alors pas utilisables.
 
 ```
-Internet
-   │
-   ▼
-Routeur (port forward 443 + 80 → Caddy uniquement)
-   │
-   ▼
-Caddy (reverse proxy, TLS automatique via Let's Encrypt, réseau `edge`)
-   │
-   ├──► web-next-prod / api-nest-prod   (réseaux edge + prod-internal)
-   ├──► web-next-dev  / api-nest-dev    (réseaux edge + dev-internal)
-   ├──► mongo-prod   (réseau prod-internal uniquement, jamais sur edge)
-   └──► mongo-dev    (réseau dev-internal uniquement, jamais sur edge)
+Navigateur ──HTTPS──► Cloudflare (certificat, Access) ◄──connexion sortante── cloudflared-<env>
+                                                                                  │ réseau <env>-edge
+                                                                                  ├──► web-next-<env>:3000
+                                                                                  └──► api-nest-<env>:4000
+                                                                                         │ réseau <env>-internal
+                                                                                         └──► mongo-<env>
 ```
+
+Un tunnel par environnement, piloté depuis le tableau de bord Cloudflare :
+
+| Tunnel | Adresse                                      | Service                     |
+| ------ | -------------------------------------------- | --------------------------- |
+| dev    | `dev-next-job-app-tracker.romainh-craft.com` | `http://web-next-dev:3000`  |
+| dev    | `dev-api-job-app-tracker.romainh-craft.com`  | `http://api-nest-dev:4000`  |
+| prod   | `next-job-app-tracker.romainh-craft.com`     | `http://web-next-prod:3000` |
+| prod   | `api-job-app-tracker.romainh-craft.com`      | `http://api-nest-prod:4000` |
 
 **Règles de sécurité pour l'exposition publique (prolongement direct de la section 10) :**
 
-- Seuls les ports 443 (HTTPS) et 80 (challenge ACME HTTP-01) sont redirigés sur le routeur — vers Caddy, rien d'autre
-- MongoDB (prod et dev) reste sur son réseau Docker interne respectif, jamais accessible depuis l'extérieur ni depuis l'autre environnement
-- Caddy gère la terminaison TLS automatiquement (certificat Let's Encrypt, renouvellement automatique)
+- Aucun port redirigé sur le routeur, aucun port publié par Docker Compose (vérifié par `scripts/ci/check-access.test.mjs`)
+- MongoDB (prod et dev) reste sur son réseau Docker interne respectif, jamais sur le réseau du tunnel ni accessible depuis l'autre environnement
+- La dev est réservée à son propriétaire par Cloudflare Access ; l'accès à la prod reste à décider avant sa mise en service
+
+### Bascule depuis Caddy (une seule fois, sur la VM de dev)
+
+Après le premier déploiement vert, et dans cet ordre. `docker compose up` ne retire pas les services disparus, et `--remove-orphans` est exclu : dev et prod portent le même nom de projet Compose.
+
+1. `docker rm -f job-application-tracker-caddy-1 job-application-tracker-cloudflare-ddns-1`, puis `docker network rm edge`. Jamais `docker compose down -v`, qui effacerait la base.
+2. Dans Cloudflare, supprimer les anciens enregistrements A (ceux de prod bloqueraient les adresses du tunnel de prod) et révoquer l'ancien jeton d'API.
+3. Supprimer les secrets `CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_DOMAINS` de l'Environment `development`, et les redirections 80 et 443 du routeur.
 
 ### Ce qui reste à faire de ton côté avant que `deploy.yml` fonctionne
 
 - Créer la zone Cloudflare pour `romainh-craft.com` et basculer les serveurs de noms côté amen.fr
-- Créer un token API Cloudflare (scope Zone.DNS Edit) pour le secret `CLOUDFLARE_API_TOKEN`
+- Dans Cloudflare, **avant** les adresses du tunnel : créer l'application Access qui protège les adresses de dev, réservée à son propriétaire. Dans l'ordre inverse, la dev serait ouverte à tous entre les deux
+- Créer un tunnel par environnement, enregistrer son jeton dans le secret `CLOUDFLARE_TUNNEL_TOKEN` de l'Environment GitHub, puis déclarer ses adresses (tableau ci-dessus)
 - Installer Docker + Docker Compose sur le home server
 - Installer et enregistrer le runner self-hosted GitHub
-- Rediriger les ports 443 et 80 sur le routeur vers le home server
 - Le `Dockerfile` de `web-angular` (à écrire en Phase B, une fois le code de l'app réel — pas avant)
 
 ### Hors scope pour l'instant
@@ -579,7 +589,7 @@ Décidé mais volontairement **séquencé après** un premier déploiement fonct
 
 **Ce qui reste hors du cluster (décision prise maintenant)** : MongoDB reste en simple conteneur Docker, à côté du cluster, pas en StatefulSet. Sur un MicroK8s mono-nœud, un volume persistant K8s n'est jamais qu'un `hostPath` sur le même disque physique — la complexité d'un StatefulSet n'apporte pas encore le vrai bénéfice (réplication, haute disponibilité multi-nœud) qui la justifierait. Faire tourner des données réelles (ton propre suivi de candidatures) dans un cluster encore en cours d'apprentissage serait un risque évitable. Le passage de MongoDB en StatefulSet devient un exercice à part entière, plus tard, idéalement avec des données de test.
 
-**Ce que ça change dans l'architecture réseau** : l'Ingress Controller de MicroK8s (addon `ingress`, basé sur nginx) remplace le rôle de Caddy pour le routage vers les apps ; `cert-manager` (addon MicroK8s) reprend la gestion automatique des certificats Let's Encrypt à la place de la gestion native de Caddy. MongoDB, en dehors du cluster, continue d'être joint depuis `api-nest` via le réseau Docker/hôte, jamais exposé publiquement — la règle de la section 10 ne change pas.
+**Ce que ça change dans l'architecture réseau** : l'Ingress Controller de MicroK8s (addon `ingress`, basé sur nginx) prend le routage vers les apps, déclaré jusque-là dans le tunnel ; `cloudflared` vise alors l'Ingress, et Cloudflare garde les certificats. MongoDB, en dehors du cluster, continue d'être joint depuis `api-nest` via le réseau Docker/hôte, jamais exposé publiquement — la règle de la section 10 ne change pas.
 
 **Pas de Helm ni de GitOps (ArgoCD/Flux) pour cette première migration** — des manifests YAML simples (Deployment/Service/Ingress par app) suffisent pour apprendre les concepts de base. Package manager K8s et déploiement continu déclaratif sont de bons candidats pour une itération suivante, une fois le cluster manuel maîtrisé.
 

@@ -617,12 +617,43 @@ test("wait-checks.sh, un check rouge et un autre en attente : sort 1 sans attend
   assert.match(stdout, /au moins un check a échoué/);
 });
 
-// Attente réelle de quelques secondes : le délai se mesure à l'horloge.
-test("wait-checks.sh, push pendant l'attente : le délai repart de la dernière lecture où ci existait", () => {
-  const running = { checks: [check("ci", "pending")] };
-  const { status, stderr } = waitChecks(steps(...Array(4).fill(running), { checks: [] }, green), ["1", "3"]);
-  assert.equal(status, 0, stderr);
-});
+// Horloge simulée : le faux `sleep` avance l'heure que rend le faux `date +%s`.
+const clockBin = join(root, "clock-bin");
+mkdirSync(clockBin);
+writeFileSync(
+  join(clockBin, "sleep"),
+  `#!/usr/bin/env bash
+echo $(($(cat "$FAKE_CLOCK") + $1)) >"$FAKE_CLOCK.new" && mv "$FAKE_CLOCK.new" "$FAKE_CLOCK"
+`,
+);
+writeFileSync(
+  join(clockBin, "date"),
+  `#!/usr/bin/env bash
+if [[ "$*" == "+%s" ]]; then cat "$FAKE_CLOCK"; else echo "2026-01-01T00:00:00Z"; fi
+`,
+);
+for (const name of ["sleep", "date"]) chmodSync(join(clockBin, name), 0o755);
+
+for (const [label, gone, expected] of [
+  ["ci recréé à temps : sort 0", 2, 0],
+  ["ci jamais recréé : sort 1", 4, 1],
+]) {
+  test(`wait-checks.sh, push pendant l'attente, ${label}`, () => {
+    // ci existe jusqu'à 400 s, au-delà du délai de 300 s, qui repart donc de là.
+    const running = Array(5).fill({ checks: [check("ci", "pending")] });
+    const clock = join(root, `clock-${gone}`);
+    writeFileSync(clock, "1000");
+    const { status, stderr } = waitChecks(
+      {
+        ...steps(...running, ...Array(gone).fill({ checks: [] }), green),
+        FAKE_CLOCK: clock,
+        PATH: `${clockBin}:${fakeBin}:${process.env.PATH}`,
+      },
+      ["100", "300"],
+    );
+    assert.equal(status, expected, stderr);
+  });
+}
 
 test("PR de release, checks de push et de PR mêlés : wait-checks.sh sort 0, merge.sh merge", () => {
   const env = { FAKE_CHECKS: JSON.stringify(releaseChecks) };

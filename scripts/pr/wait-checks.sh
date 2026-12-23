@@ -65,7 +65,7 @@ read_checks() {
   fi
 }
 failures=0
-last_seen=0
+last_seen="$(date +%s)"
 while true; do
   if ! read_checks; then
     failures=$((failures + 1))
@@ -104,8 +104,8 @@ while true; do
   fi
   # Un push pendant l'attente fait disparaître ci le temps que GitHub le recrée.
   if [[ "$pr_ci" != "absent" ]]; then
-    last_seen=$SECONDS
-  elif ((SECONDS - last_seen >= appear_limit)); then
+    last_seen="$(date +%s)"
+  elif (($(date +%s) - last_seen >= appear_limit)); then
     only_push=""
     if jq -e 'any(.name=="ci")' <<<"$checks" >/dev/null; then only_push=" (seul le ci du push existe)"; fi
     echo "PR #$pr : aucun check ci de la PR après $appear_limit s$only_push. PR en conflit avec sa base, ou run en attente d'approbation ?" >&2
