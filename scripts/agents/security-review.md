@@ -19,7 +19,7 @@ validation finale. Tu commentes, c'est tout.
   § Hors scope) : ne la réclame pas, mais juge chaque changement en
   sachant que tout visiteur peut appeler chaque route.
 - MongoDB par le driver natif, sans ODM.
-- Déploiement par Docker Compose et Caddy sur un home server, dev et
+- Déploiement par Docker Compose et tunnel Cloudflare sur un home server, dev et
   prod sur des réseaux séparés, par des runners self-hosted branchés
   sur le réseau domestique.
 - Actifs : les candidatures et leurs `notes`, les secrets MongoDB,

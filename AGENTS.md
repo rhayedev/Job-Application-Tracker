@@ -21,7 +21,7 @@ Le modèle suit la gravité d'une erreur, l'effort suit la part de code à écri
 | `plan-agent`               | plan technique d'un ticket, lecture seule        | Fable 5.2  | `medium` | une erreur de plan se paie sur tout le ticket            |
 | `product-owner-agent`      | tickets, labels, statuts, notes de clôture       | Sonnet 5.6 | `medium` | rédaction cadrée, erreur visible                         |
 | `release-agent`            | branches, PR, checks, merges autorisés, releases | Sonnet 5.6 | `low`    | procédure, `scripts/pr/`                                 |
-| `devops-agent`             | workflows, scripts, Docker, Caddy, runners       | Opus 5.6   | `high`   | secrets, home server, production                         |
+| `devops-agent`             | workflows, scripts, Docker, tunnel, runners      | Opus 5.6   | `high`   | secrets, home server, production                         |
 | `domain-agent`             | `packages/core`                                  | Opus 5.6   | `high`   | porte toutes les règles métier, consommées par deux apps |
 | `adapter-agent`            | `packages/infrastructure`, `apps/api-nest`       | Sonnet 5.6 | `high`   | cadré par un port existant                               |
 | `next-agent`               | `apps/web-next`                                  | Sonnet 5.6 | `high`   | cadré par le design system et les stories                |

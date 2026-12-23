@@ -67,7 +67,7 @@ Le travail passe par une PR vers `develop`, puis une release vers `main` (push d
 |          | Branche   | web-next                                   | api-nest                                  | web-angular                              |
 | -------- | --------- | ------------------------------------------ | ----------------------------------------- | ---------------------------------------- |
 | **Prod** | `main`    | next-job-app-tracker.romainh-craft.com     | api-job-app-tracker.romainh-craft.com     | ng-job-app-tracker.romainh-craft.com     |
-| **Dev**  | `develop` | dev.next-job-app-tracker.romainh-craft.com | dev.api-job-app-tracker.romainh-craft.com | dev.ng-job-app-tracker.romainh-craft.com |
+| **Dev**  | `develop` | dev-next-job-app-tracker.romainh-craft.com | dev-api-job-app-tracker.romainh-craft.com | dev-ng-job-app-tracker.romainh-craft.com |
 
 `web-angular` n'a pas encore de code applicatif — ses routes/services de déploiement existent déjà mais restent commentés jusqu'à son démarrage en Phase B. Détail complet (runner self-hosted, DNS Cloudflare, secrets par Environment) dans [`docs/job-tracker-architecture.md`](docs/job-tracker-architecture.md), section 13.
 
