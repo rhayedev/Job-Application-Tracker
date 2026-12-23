@@ -1,0 +1,17 @@
+{
+  "id": "33333333-3333-4333-8333-333333333333",
+  "company": "Acme Conseil",
+  "position": "Ingénieur logiciel",
+  "status": "on_hold",
+  "applicationDate": "2026-11-02T09:00:00.000Z",
+  "nextFollowUp": null,
+  "offerUrl": null,
+  "notes": "Poste gelé jusqu'en janvier",
+  "history": [
+    { "previousStatus": "to_contact", "newStatus": "application_sent", "date": "2026-11-02T09:00:00.000Z" },
+    { "previousStatus": "application_sent", "newStatus": "hr_interview", "date": "2026-11-16T14:00:00.000Z" },
+    { "previousStatus": "hr_interview", "newStatus": "on_hold", "date": "2026-12-23T10:00:00.000Z" }
+  ],
+  "allowedNextStatuses": ["hr_interview"],
+  "canPlanFollowUp": false
+}

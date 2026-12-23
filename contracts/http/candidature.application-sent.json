@@ -1,0 +1,13 @@
+{
+  "id": "22222222-2222-4222-8222-222222222222",
+  "company": "Acme Studio",
+  "position": "Développeur full-stack",
+  "status": "application_sent",
+  "applicationDate": "2026-12-01T09:00:00.000Z",
+  "nextFollowUp": "2027-01-05T00:00:00.000Z",
+  "offerUrl": "https://example.test/offres/developpeur-full-stack",
+  "notes": "Relancer après les congés",
+  "history": [{ "previousStatus": "to_contact", "newStatus": "application_sent", "date": "2026-12-01T09:00:00.000Z" }],
+  "allowedNextStatuses": ["follow_up_sent", "hr_interview", "rejected", "on_hold", "withdrawn"],
+  "canPlanFollowUp": true
+}

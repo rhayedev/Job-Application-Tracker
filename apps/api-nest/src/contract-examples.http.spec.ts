@@ -65,6 +65,18 @@ function candidature({ id, company, ...fields }: Fixture): JobApplication {
   });
 }
 
+const TO_CONTACT: Fixture = {
+  id: "11111111-1111-4111-8111-111111111111",
+  company: "Acme",
+  position: "Développeur backend",
+  status: "to_contact",
+  applicationDate: null,
+  nextFollowUp: null,
+  offerUrl: "https://example.test/offres/developpeur-backend",
+  notes: "",
+  history: [],
+};
+
 const APPLICATION_SENT: Fixture = {
   id: "22222222-2222-4222-8222-222222222222",
   company: "Acme Studio",
@@ -78,6 +90,50 @@ const APPLICATION_SENT: Fixture = {
     { previousStatus: "to_contact", newStatus: "application_sent", date: new Date("2026-12-01T09:00:00.000Z") },
   ],
 };
+
+// Came from hr_interview: that is the only status it can go back to.
+const ON_HOLD: Fixture = {
+  id: "33333333-3333-4333-8333-333333333333",
+  company: "Acme Conseil",
+  position: "Ingénieur logiciel",
+  status: "on_hold",
+  applicationDate: new Date("2026-11-02T09:00:00.000Z"),
+  nextFollowUp: null,
+  offerUrl: null,
+  notes: "Poste gelé jusqu'en janvier",
+  history: [
+    { previousStatus: "to_contact", newStatus: "application_sent", date: new Date("2026-11-02T09:00:00.000Z") },
+    { previousStatus: "application_sent", newStatus: "hr_interview", date: new Date("2026-11-16T14:00:00.000Z") },
+    { previousStatus: "hr_interview", newStatus: "on_hold", date: new Date(NOW) },
+  ],
+};
+
+const REJECTED: Fixture = {
+  id: "44444444-4444-4444-8444-444444444444",
+  company: "Acme Data",
+  position: "Développeur TypeScript",
+  status: "rejected",
+  applicationDate: new Date("2026-10-05T08:00:00.000Z"),
+  nextFollowUp: null,
+  offerUrl: null,
+  notes: "",
+  history: [
+    { previousStatus: "to_contact", newStatus: "application_sent", date: new Date("2026-10-05T08:00:00.000Z") },
+    { previousStatus: "application_sent", newStatus: "rejected", date: new Date("2026-10-20T16:00:00.000Z") },
+  ],
+};
+
+const CANDIDATURE_EXAMPLES: [file: string, fixture: Fixture][] = [
+  ["candidature.to-contact.json", TO_CONTACT],
+  ["candidature.application-sent.json", APPLICATION_SENT],
+  ["candidature.on-hold.json", ON_HOLD],
+  ["candidature.rejected.json", REJECTED],
+];
+
+const LIST_EXAMPLES: [file: string, fixtures: Fixture[]][] = [
+  ["candidatures.json", CANDIDATURE_EXAMPLES.map(([, fixture]) => fixture)],
+  ["candidatures.empty.json", []],
+];
 
 const ERROR_EXAMPLES: [file: string, status: number, exchange: () => Promise<Response>][] = [
   ["error.400.validation.json", 400, async () => http().post("/candidatures").send({ company: "Acme" })],
@@ -113,10 +169,59 @@ describe("contracts/http, error bodies", () => {
   });
 });
 
+describe("contracts/http, candidature bodies", () => {
+  it.each(CANDIDATURE_EXAMPLES)("%s is what GET /candidatures/:id answers", async (file, fixture) => {
+    await repository.save(candidature(fixture));
+
+    const response = await http().get(`/candidatures/${fixture.id}`).expect(200);
+
+    expect(response.body).toEqual(example(file));
+  });
+
+  it.each(LIST_EXAMPLES)("%s is what GET /candidatures answers", async (file, fixtures) => {
+    for (const fixture of fixtures) {
+      await repository.save(candidature(fixture));
+    }
+
+    const response = await http().get("/candidatures").expect(200);
+
+    expect(response.body).toEqual(example(file));
+  });
+});
+
+describe("contracts/http, bodies of the writing routes", () => {
+  it("POST /candidatures answers the shape of a candidature to contact", async () => {
+    const { company, position, offerUrl, notes } = TO_CONTACT;
+
+    const response = await http().post("/candidatures").send({ company, position, offerUrl, notes }).expect(201);
+
+    const expected = example("candidature.to-contact.json") as Record<string, unknown>;
+    expect(response.body).toEqual({ ...expected, id: expect.any(String) });
+  });
+
+  it("PATCH /candidatures/:id/status answers the candidature on hold", async () => {
+    const history = ON_HOLD.history.slice(0, -1);
+    await repository.save(candidature({ ...ON_HOLD, status: "hr_interview", history }));
+
+    const response = await http().patch(`/candidatures/${ON_HOLD.id}/status`).send({ status: "on_hold" }).expect(200);
+
+    expect(response.body).toEqual(example("candidature.on-hold.json"));
+  });
+
+  it("PATCH /candidatures/:id/follow-up answers the candidature with its follow-up", async () => {
+    await repository.save(candidature({ ...APPLICATION_SENT, nextFollowUp: null }));
+    const route = `/candidatures/${APPLICATION_SENT.id}/follow-up`;
+
+    const response = await http().patch(route).send({ date: "2027-01-05" }).expect(200);
+
+    expect(response.body).toEqual(example("candidature.application-sent.json"));
+  });
+});
+
 describe("contracts/http, directory", () => {
   it("has no example that a test does not check", () => {
     const files = readdirSync(EXAMPLES_DIRECTORY).filter((file) => file.endsWith(".json"));
-    const checked = ERROR_EXAMPLES.map(([file]) => file);
+    const checked = [...ERROR_EXAMPLES, ...CANDIDATURE_EXAMPLES, ...LIST_EXAMPLES].map(([file]) => file);
 
     expect(files.sort()).toEqual(checked.sort());
   });
