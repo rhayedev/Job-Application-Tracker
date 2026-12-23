@@ -45,4 +45,20 @@ describe("computeJobApplicationStats", () => {
       );
     });
   });
+
+  describe("nothing to measure", () => {
+    it("gives zero counts and no rate for an empty list", () => {
+      expect(computeJobApplicationStats([])).toEqual({
+        activeCount: 0,
+        upcomingInterviewCount: 0,
+        responseRatePercent: null,
+      });
+    });
+
+    it("gives no rate when nothing has been sent yet", () => {
+      const applications = applicationsIn(["to_contact", "offer_open"]);
+
+      expect(computeJobApplicationStats(applications).responseRatePercent).toBeNull();
+    });
+  });
 });
