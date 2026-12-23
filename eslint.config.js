@@ -24,7 +24,7 @@ const forbidImports = (regex, message) => {
 };
 
 const INNER_LAYERS = "^@job-tracker/(core|infrastructure)(/|$)|/packages/(core|infrastructure)(/|$)";
-const OTHER_APPS = String.raw`\.\./(apps/)?(api-nest|web-next)(/|$)`;
+const OTHER_APPS = String.raw`(^@job-tracker/|^apps/|\.\./(apps/)?)(api-nest|web-next)(/|$)`;
 const OUTSIDE_CORE_FOLDERS = "/(infrastructure|design-tokens|apps|node_modules)(/|$)";
 // node:crypto : génération des identifiants, seul module Node admis.
 const OUTSIDE_CORE = `^(?!node:crypto$)[^.]|${OUTSIDE_CORE_FOLDERS}`;
