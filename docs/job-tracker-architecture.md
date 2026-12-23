@@ -496,7 +496,7 @@ Les deux environnements tournent sur le **même home server**, isolés l'un de l
 3. Lint : `pnpm lint` (ESLint)
 4. Format : `pnpm format:check` (Prettier, échoue si non formaté)
 5. Typecheck : `pnpm typecheck` (`pnpm -r --if-present run typecheck`, `tsc --noEmit` par package)
-6. Tests : `pnpm test`, et `pnpm test:scripts` (frontière hexagonale, scripts de PR)
+6. Tests : `pnpm -r --workspace-concurrency=1 test`, un paquet à la fois, et `pnpm test:scripts` (frontière hexagonale, scripts de PR)
 7. Audit sécurité : `pnpm audit --audit-level=high` (cf. section 10)
 8. Build : `pnpm build` (`pnpm -r --if-present run build`)
 
