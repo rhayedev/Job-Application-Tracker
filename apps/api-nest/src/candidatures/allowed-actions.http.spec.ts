@@ -147,29 +147,46 @@ function describeState({ status, history, nextFollowUp }: JobApplication): strin
   return `status ${status}, history [${path}], follow-up ${nextFollowUp?.toISOString() ?? "none"}`;
 }
 
-/** The expectations are read where a client reads them, never from the entity. */
-async function announced({ application }: Case): Promise<CandidatureResponse> {
-  await repository.save(application);
-  const { body } = await http().get(`/candidatures/${application.id.toString()}`).expect(200);
-  expect(body).toMatchObject({ allowedNextStatuses: expect.any(Array), canPlanFollowUp: expect.any(Boolean) });
+function routeOf({ application }: Case): string {
+  return `/candidatures/${application.id.toString()}`;
+}
+
+function describeRequest({ label, application }: Case, sent: string): string {
+  return `seed ${SEED}, case "${label}" (${describeState(application)}), ${sent}`;
+}
+
+async function read(target: Case): Promise<CandidatureResponse> {
+  const route = routeOf(target);
+  const { status, body } = await http().get(route);
+  if (status !== 200) {
+    throw new Error(`${describeRequest(target, `GET ${route}`)}: expected 200, got ${status}`);
+  }
 
   return body as CandidatureResponse;
+}
+
+/** The expectations are read where a client reads them, never from the entity. */
+async function announced(target: Case): Promise<CandidatureResponse> {
+  await repository.save(target.application);
+  const body = await read(target);
+  if (!Array.isArray(body.allowedNextStatuses) || typeof body.canPlanFollowUp !== "boolean") {
+    throw new Error(`${describeRequest(target, `GET ${routeOf(target)}`)}: allowed actions missing from the response`);
+  }
+
+  return body;
 }
 
 type Tally = { accepted: number; refused: number; failures: string[] };
 
 /** One request from the starting state: 200 when announced as possible, 400 without any change otherwise. */
 async function attempt(tally: Tally, target: Case, action: string, body: object, allowed: boolean): Promise<void> {
-  const { label, application } = target;
-  const route = `/candidatures/${application.id.toString()}`;
-  await repository.save(application);
-  const before = (await http().get(route).expect(200)).body as unknown;
+  const route = routeOf(target);
+  await repository.save(target.application);
+  const before = await read(target);
 
   const { status } = await http().patch(`${route}/${action}`).send(body);
 
-  const context =
-    `seed ${SEED}, case "${label}" (${describeState(application)}), ` +
-    `PATCH ${route}/${action} ${JSON.stringify(body)}`;
+  const context = describeRequest(target, `PATCH ${route}/${action} ${JSON.stringify(body)}`);
   const expected = allowed ? 200 : 400;
   if (status !== expected) {
     tally.failures.push(`${context}: expected ${expected}, got ${status}`);
@@ -179,8 +196,7 @@ async function attempt(tally: Tally, target: Case, action: string, body: object,
   }
   if (status === 400) {
     tally.refused += 1;
-    const after = (await http().get(route).expect(200)).body as unknown;
-    if (!isDeepStrictEqual(after, before)) {
+    if (!isDeepStrictEqual(await read(target), before)) {
       tally.failures.push(`${context}: refused, but the candidature changed`);
     }
   }

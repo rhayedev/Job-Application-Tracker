@@ -6,7 +6,8 @@ Un fichier JSON par corps de réponse d'`api-nest`, pour que les clients qui n'i
 
 - Données fictives seulement (`Acme`, `example.test`) : le dépôt est public.
 - Le corps tel que l'API le renvoie : ni champ ajouté, ni champ retiré, ni commentaire.
-- En cas d'écart avec l'API, c'est l'exemple qui est corrigé.
+- Erreurs (`error.*.json`) : elles décrivent le comportement actuel de l'API. En cas d'écart, c'est l'exemple qui est corrigé.
+- Candidatures : leur forme est un contrat avec les clients. Un écart signale une régression de l'API ou un changement de contrat à décider, jamais un exemple à ajuster pour faire passer le test.
 - Tout nouveau fichier est vérifié par un test, sinon le test du dossier échoue.
 
 ## Qui les lit
