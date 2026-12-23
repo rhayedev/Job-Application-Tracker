@@ -24,9 +24,11 @@ const forbidImports = (regex, message) => {
 };
 
 const INNER_LAYERS = "^@job-tracker/(core|infrastructure)(/|$)|/packages/(core|infrastructure)(/|$)";
+const OTHER_APPS = String.raw`(^@job-tracker/|^apps/|\.\./(apps/)?)(api-nest|web-next)(/|$)`;
+const OUTSIDE_CORE_FOLDERS = "/(infrastructure|design-tokens|apps|node_modules)(/|$)";
 // node:crypto : génération des identifiants, seul module Node admis.
-const OUTSIDE_CORE = "^(?!node:crypto$)[^.]|(^|/)(infrastructure|apps)/";
-const OUTSIDE_CORE_EXCEPT_VITEST = "^(?!(node:crypto|vitest)$)[^.]|(^|/)(infrastructure|apps)/";
+const OUTSIDE_CORE = `^(?!node:crypto$)[^.]|${OUTSIDE_CORE_FOLDERS}`;
+const OUTSIDE_CORE_EXCEPT_VITEST = `^(?!(node:crypto|vitest)$)[^.]|${OUTSIDE_CORE_FOLDERS}`;
 const CORE_MESSAGE = "packages/core n'a aucune dépendance externe : passe par un port.";
 
 export default tseslint.config(
@@ -86,8 +88,8 @@ export default tseslint.config(
   {
     files: ["apps/web-angular/**/*.ts"],
     rules: forbidImports(
-      INNER_LAYERS,
-      "web-angular ne connaît que l'API HTTP d'api-nest, jamais le domaine ni l'infrastructure.",
+      `${INNER_LAYERS}|${OTHER_APPS}`,
+      "web-angular ne connaît que l'API HTTP d'api-nest, jamais le domaine, l'infrastructure ni le code d'une autre app.",
     ),
   },
   {

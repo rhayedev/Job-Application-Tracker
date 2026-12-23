@@ -13,15 +13,50 @@ set -euo pipefail
 # shellcheck source=project-status.sh
 source "$(dirname "${BASH_SOURCE[0]}")/project-status.sh"
 
+# strip_code_and_comments : Markdown de stdin, sans ses blocs de code
+# clôturés, son code en ligne ni ses commentaires HTML. Une seule passe, de
+# gauche à droite : la première forme ouverte l'emporte, un commentaire qui
+# contient ``` ou du code qui contient <!-- ne changent rien. Une forme
+# retirée laisse un saut de ligne, pour ne pas coller un mot-clé à un #N.
+# Un bloc ou un commentaire (en début de ligne) jamais refermé court
+# jusqu'à la fin, comme à l'affichage. Le code en ligne ne passe pas d'un
+# paragraphe, d'un titre, d'une citation ou d'un point de liste à l'autre :
+# un backtick isolé ne cache pas la suite. Blocs indentés non traités.
+# Pas d'apostrophe dans le programme : il est entre apostrophes.
+strip_code_and_comments() {
+  perl -0777 -pe '
+    s/\r\n?/\n/g;
+    s{
+        # Bloc clos par au moins autant de caractères identiques, seuls sur leur ligne.
+        ^ (?: [ \t>] | [-*+][ \t] | \d+[.)][ \t] )*
+          (?<fence> (?<char>[`~]) \k<char>{2,} )
+          (?: (?<=`) [^`\n]* | (?<=~) [^\n]* ) $
+          .*? (?: ^ [ \t>]* \k<fence> \k<char>* [ \t]* $ | \z )
+      | <!-- (?: -?> | .*? --> )
+      | ^ [ ]{0,3} <!-- .* \z
+        # Code en ligne, clos par une suite de backticks de même longueur.
+      | (?<ticks>`++)
+          (?: [^\n]
+            | \n (?! [ \t]* (?: \n | [-*+][ \t] | \d+[.)][ \t] | \#{1,6}[ \t] | > | `{3} | ~{3} ) )
+          )+?
+          (?<!`) \k<ticks> (?!`)
+        # Ni code ni commentaire : caractère échappé, backticks isolés.
+      | (?<kept> \\[\\`<] | `++ )
+    }{ defined $+{kept} ? $+{kept} : "\n" }gemsx;
+  '
+}
+
 # closing_issue_numbers [corps] : numéros des tickets cités par un mot-clé
 # de fermeture GitHub (close, closes, closed, fix, fixes, fixed, resolve,
 # resolves, resolved ; casse indifférente ; deux-points facultatif), un par
 # ligne, dédoublonnés, triés. Corps en argument, sinon lu sur stdin. Les
 # références à un autre dépôt (owner/repo#N) sont ignorées : le mot-clé
-# doit être suivi directement de #N.
+# doit être suivi directement de #N. Ignorés aussi : blocs de code clôturés,
+# code en ligne et commentaires HTML (strip_code_and_comments).
 closing_issue_numbers() {
   local body
   if (($# > 0)); then body="$1"; else body="$(cat)"; fi
+  body="$(strip_code_and_comments <<<"$body")"
   perl -ne 'while (/(?<![\w\/])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+#(\d+)(?![\w\/])/gi) { print "$1\n" }' <<<"$body" \
     | sort -nu
 }

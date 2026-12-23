@@ -41,7 +41,7 @@ Par le `release-agent` (brief : worktree, base, titre, corps, `## À signaler` d
 
 ## 5. Checks, remarques, merge
 
-1. `scripts/pr/wait-checks.sh <pr>`. Rouge : corriger, pousser, relancer.
+1. `scripts/pr/wait-checks.sh <pr>`. Sortie 1 : check rouge, corriger, pousser, relancer ; avec un message sur stderr, rien à corriger dans le code (`gh` en panne, `ci` de la PR sauté ou jamais apparu : conflit, run à approuver), lever la cause et relancer.
 2. `/remarques <pr>` : chaque remarque de `claude[bot]` reçoit un correctif ou une justification, et une réponse. Après un push, `wait-checks.sh` à nouveau.
 3. `wait-checks.sh` sort 2 : une relecture n'a pas tourné malgré son check vert (workflow différent de celui de `main`). Lancer un sous-agent neuf en lecture seule avec les consignes de `scripts/agents/` concernées sur le diff, traiter ses constats, et publier la synthèse en commentaire de la PR, avant tout merge.
 4. `scripts/pr/merge.sh <pr>`, seul chemin :

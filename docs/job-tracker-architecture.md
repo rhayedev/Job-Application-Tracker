@@ -463,10 +463,10 @@ Pas d'authentification, pas de gestion de rôles — hors scope MVP (décidé en
 
 Deux workflows séparés, avec des runners différents et des déclencheurs différents — c'est la décision de sécurité la plus importante de cette section.
 
-| Workflow     | Déclencheur                                           | Runner                          | Rôle                                                             |
-| ------------ | ----------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------- |
-| `ci.yml`     | `push` (toutes branches) + `pull_request` vers `main` | GitHub-hosted (`ubuntu-latest`) | Lint, format, typecheck, tests, audit, build                     |
-| `deploy.yml` | `push` sur `main` (prod) ou `develop` (dev)           | **Self-hosted** (home server)   | Build des images Docker et déploiement, un job par environnement |
+| Workflow     | Déclencheur                                                                   | Runner                          | Rôle                                                             |
+| ------------ | ----------------------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------- |
+| `ci.yml`     | `push` (toutes branches) + `pull_request` vers `main`, `develop` et `task/**` | GitHub-hosted (`ubuntu-latest`) | Lint, format, typecheck, tests, audit, build                     |
+| `deploy.yml` | `push` sur `main` (prod) ou `develop` (dev)                                   | **Self-hosted** (home server)   | Build des images Docker et déploiement, un job par environnement |
 
 Deux relectures consultatives par Claude s'y ajoutent sur les PR du dépôt, jamais celles d'un fork, sur `ubuntu-latest` : `claude-code-review.yml` et `security-review.yml` (`docs/suivi-des-taches.md`).
 
@@ -483,7 +483,7 @@ Deux relectures consultatives par Claude s'y ajoutent sur les PR du dépôt, jam
 
 Les deux environnements tournent sur le **même home server**, isolés l'un de l'autre par des réseaux Docker internes distincts (`prod-internal` / `dev-internal`) — la base de dev ne peut pas atteindre la base de prod et inversement. Un unique réseau `edge` (partagé) relie Caddy à tous les conteneurs d'apps des deux environnements pour le reverse proxy.
 
-`web-angular` n'a pas encore de code applicatif (`apps/web-angular/src` est vide) — ses services Docker Compose et ses blocs Caddy existent déjà mais sont **commentés**, à activer quand l'app démarrera en Phase B.
+`web-angular` n'a qu'un socle (démarrage, routes, page d'accueil) et n'est pas déployée : ses blocs Caddy existent déjà mais sont **commentés**, son Dockerfile et ses services Docker Compose restent à écrire.
 
 ### CI (`ci.yml`) — sur GitHub-hosted runners
 
@@ -501,9 +501,9 @@ Les deux environnements tournent sur le **même home server**, isolés l'un de l
 Deux jobs, chacun gated par un [Environment GitHub](https://docs.github.com/actions/deployment/targeting-different-environments/using-environments-for-deployment) qui porte ses propres secrets :
 
 - **`deploy-prod`** (`if: github.ref == 'refs/heads/main'`, `environment: production`) : `docker compose -f docker-compose.edge.yml -f docker-compose.prod.yml up -d --build` — démarre/maintient à jour Caddy + le DDNS Cloudflare (infra partagée) **et** la stack prod.
-- **`deploy-dev`** (`if: github.ref == 'refs/heads/develop'`, `environment: development`) : `docker compose -f docker-compose.dev.yml up -d --build` — ne touche que la stack dev, suppose que le réseau `edge` existe déjà (créé par `deploy-prod`).
+- **`deploy-dev`** (`if: github.ref == 'refs/heads/develop'`, `environment: development`) : `docker compose -f docker-compose.edge.yml -f docker-compose.dev.yml up -d --build` : démarre/maintient à jour Caddy + le DDNS **et** la stack dev.
 
-**Piège de séquencement** : au tout premier déploiement, il faut pousser sur `main` avant `develop` (ou démarrer `docker-compose.edge.yml` manuellement sur le serveur), sinon `deploy-dev` échoue faute de réseau `edge`.
+Chaque job crée d'abord le réseau `edge` s'il n'existe pas, puis relance lui-même la stack `edge` : aucun des deux ne dépend de l'autre, et l'ordre des premiers déploiements est libre.
 
 Pas de registre d'images (ghcr.io) : le runner tourne déjà sur la machine cible, construire et déployer sont la même étape.
 
@@ -516,10 +516,10 @@ Pas de registre d'images (ghcr.io) : le runner tourne déjà sur la machine cibl
 | `MONGO_ROOT_USERNAME` / `MONGO_ROOT_PASSWORD` | ✅ (valeurs prod)                          | ✅ (valeurs dev, différentes) | `mongo-prod` / `mongo-dev`, construction de `MONGODB_URI` |
 | `MONGODB_DB_NAME`                             | ✅                                         | ✅                            | `api-nest-*`, `web-next-*`                                |
 | `WEB_ANGULAR_ORIGIN`                          | ✅                                         | ✅                            | CORS `api-nest-*`                                         |
-| `CLOUDFLARE_API_TOKEN`                        | ✅ (scope Zone.DNS Edit)                   | —                             | conteneur `cloudflare-ddns`                               |
-| `CLOUDFLARE_DOMAINS`                          | ✅ (liste les 6 sous-domaines, prod + dev) | —                             | conteneur `cloudflare-ddns`                               |
+| `CLOUDFLARE_API_TOKEN`                        | ✅ (scope Zone.DNS Edit)                   | ✅                            | conteneur `cloudflare-ddns`                               |
+| `CLOUDFLARE_DOMAINS`                          | ✅ (liste les 6 sous-domaines, prod + dev) | ✅                            | conteneur `cloudflare-ddns`                               |
 
-Le DDNS est un unique conteneur partagé (déployé avec l'Environment `production`), pas besoin de le dupliquer par environnement.
+Les deux jobs lancent la stack `edge`, donc le DDNS : les secrets Cloudflare sont nécessaires dans les deux Environments.
 
 ### Installer le runner self-hosted
 

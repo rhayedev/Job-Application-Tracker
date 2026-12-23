@@ -50,7 +50,11 @@ select(.author.login == "claude")]}'`. Cherche ta dernière
      ce qu'elle a jugé propre sauf si le nouveau diff le change.
 2. `gh pr view --json files,title,body` puis `gh pr diff` : périmètre
    et intention. Lis ensuite les fichiers touchés en entier, et pour
-   un type ou un cas d'usage, ses consommateurs et ses tests.
+   un type ou un cas d'usage, ses consommateurs et ses tests. Exception :
+   pour `.claude/`, `.mcp.json`, `CLAUDE.md` et `AGENTS.md` à la racine du
+   dépôt (pas dans les sous-dossiers), le checkout contient la version de
+   la branche de base ; lis celle de la PR dans `.claude-pr/`
+   ou dans le diff.
 3. TDD : pour chaque comportement ajouté ou changé, trouve le test qui
    le couvre. Signale un comportement sans test, un test qui ne peut
    pas échouer (assertion creuse, double qui renvoie ce qu'on

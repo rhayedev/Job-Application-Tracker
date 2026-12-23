@@ -55,8 +55,8 @@ scripts/pr/new-subtask.sh N <sujet>            # feat/N-sujet depuis la branche 
 gh pr create --base task/N-slug                # PR intermédiaire, prête d'emblée
 gh pr create --base develop                    # PR finale, prête d'emblée, « Closes #N »
 scripts/pr/ready.sh <pr>                       # vers develop : tickets « En relecture »
-scripts/pr/wait-checks.sh <pr> [intervalle]    # attend les checks, imprime les remarques des bots
-scripts/pr/merge.sh <pr>                       # squash vers develop ou task/*, commit de merge vers main
+scripts/pr/wait-checks.sh <pr> [intervalle] [délai]  # attend les checks, imprime les remarques des bots
+scripts/pr/merge.sh <pr>                       # squash vers develop ou task/*, commit de merge vers main et de main vers develop
 scripts/pr/release.sh "<titre>"                # PR de release develop vers main
 ```
 
@@ -64,11 +64,11 @@ Les scripts ont leurs tests (`scripts/pr/pr-scripts.test.mjs`, `pnpm test:script
 
 ## Vérifications par type de PR
 
-| PR                        | CI (`ci.yml`) | Relecture de code | Relecture de sécurité                          | Au merge                               |
-| ------------------------- | ------------- | ----------------- | ---------------------------------------------- | -------------------------------------- |
-| `feat/N-…` vers `task/**` | oui           | oui               | si un chemin sensible change                   | rien                                   |
-| `task/N-…` vers `develop` | oui           | oui               | si un chemin sensible change                   | déploiement en dev                     |
-| `develop` vers `main`     | oui           | oui               | non : `/release` vérifie que chaque PR l'a eue | déploiement en production, puis en dev |
+| PR                        | CI (`ci.yml`) | Relecture de code | Relecture de sécurité                          | Au merge                                                |
+| ------------------------- | ------------- | ----------------- | ---------------------------------------------- | ------------------------------------------------------- |
+| `feat/N-…` vers `task/**` | oui           | oui               | si un chemin sensible change                   | rien                                                    |
+| `task/N-…` vers `develop` | oui           | oui               | si un chemin sensible change                   | déploiement en dev                                      |
+| `develop` vers `main`     | oui           | oui               | non : `/release` vérifie que chaque PR l'a eue | déploiement en production et en dev, sans ordre garanti |
 
 La relecture tourne à l'ouverture, au passage en prête et à chaque push d'une PR prête, sauf si la PR ne touche que `docs/`. Les deux relectures sautent toute PR dont leur workflow diffère de la version de `main` (garde de `claude-code-action`) : après un changement de workflow, une release `develop` vers `main`. D'ici là, la relecture se fait en local (`/cloture` § 5).
 
@@ -79,6 +79,9 @@ La relecture tourne à l'ouverture, au passage en prête et à chaque push d'une
 - **Vers `task/**`** : squash par le `release-agent` ou la session, sans accord humain, quand la CI est verte et que chaque remarque de `claude[bot]` a reçu un correctif ou une justification.
 - **Vers `develop`** : squash, accord explicite de Romain pour cette PR.
 - **Release `develop` vers `main`** : commit de merge (jamais de squash, il casserait l'histoire), accord explicite. `merge.sh` fait ensuite avancer `develop` sur ce commit, sans `--force` : `main` exige une branche à jour, la release suivante serait sinon refusée. C'est le seul push direct admis sur `develop`.
+- **Rattrapage `main` vers `develop`**, si `develop` a avancé pendant la release : PR fusionnée par un commit de merge, accord explicite.
+
+Dans tous les cas, `merge.sh` ne fusionne que le commit vérifié et exige un `ci` réussi sur la PR elle-même : celui du push de la branche ne suffit pas.
 
 Un déploiement dev en échec sur `develop` bloque la release : `merge.sh` exige tous les checks verts. C'est voulu, on ne met pas en production ce qui ne se déploie pas en dev.
 
