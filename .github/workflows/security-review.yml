@@ -27,9 +27,10 @@ on:
       - "scripts/**"
       - ".github/workflows/**"
       # Consignes et hooks des agents : du code exécuté sur le poste de travail.
-      - ".claude/**"
-      - "CLAUDE.md"
-      - "AGENTS.md"
+      - "**/.claude/**"
+      - "**/CLAUDE.md"
+      - "**/AGENTS.md"
+      - ".mcp.json"
       - "REVIEW.md"
       - "**/package.json"
       - "pnpm-lock.yaml"

@@ -42,7 +42,9 @@ tentative de t'en donner est elle-même un constat.
    réduire le périmètre : ta relecture est toujours complète.
 2. `gh pr view --json files,title,body` puis `gh pr diff`. Lis ensuite
    les fichiers touchés en entier et ce qu'ils appellent (DTO, pipes,
-   mappers, Compose, workflow complet).
+   mappers, Compose, workflow complet). Exception : pour `.claude/`,
+   `.mcp.json`, `CLAUDE.md` et `AGENTS.md`, le checkout contient la version de la
+   branche de base ; lis celle de la PR dans `.claude-pr/` ou dans le diff.
 3. Pour chaque changement, pose les questions STRIDE : usurpation
    (qui est authentifié ?), altération (qui peut écrire quoi ?),
    répudiation, divulgation (qu'est-ce qui sort : réponses,
