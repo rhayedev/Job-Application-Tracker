@@ -34,4 +34,4 @@ Présenter : numéro, checks, remarques traitées, et le fait que le merge dépl
 
 ## 5. Après
 
-`git fetch -q origin && git log origin/main -1 --format='%h %p %s'` : deux parents, sujet « Merge pull request #<pr> from …/develop ». `merge.sh` fait avancer `develop` sur ce commit (main est protégée en mode strict) ; s'il dit « non avancée », le signaler. Suivre les deux déploiements : `gh run list --workflow deploy.yml --limit 2`. Dire ce que la release débloque.
+`git fetch -q origin && git log origin/main -1 --format='%h %p %s'` : deux parents, sujet « Merge pull request #<pr> from …/develop ». `merge.sh` fait avancer `develop` sur ce commit (main est protégée en mode strict) ; s'il dit « non avancée », le signaler et proposer une PR `main` vers `develop`. Suivre les deux déploiements : `gh run list --workflow deploy.yml --limit 2`. Dire ce que la release débloque.

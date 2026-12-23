@@ -55,8 +55,8 @@ scripts/pr/new-subtask.sh N <sujet>            # feat/N-sujet depuis la branche 
 gh pr create --base task/N-slug                # PR intermédiaire, prête d'emblée
 gh pr create --base develop                    # PR finale, prête d'emblée, « Closes #N »
 scripts/pr/ready.sh <pr>                       # vers develop : tickets « En relecture »
-scripts/pr/wait-checks.sh <pr> [intervalle]    # attend les checks, imprime les remarques des bots
-scripts/pr/merge.sh <pr>                       # squash vers develop ou task/*, commit de merge vers main
+scripts/pr/wait-checks.sh <pr> [intervalle] [délai]  # attend les checks, imprime les remarques des bots
+scripts/pr/merge.sh <pr>                       # squash vers develop ou task/*, commit de merge vers main et de main vers develop
 scripts/pr/release.sh "<titre>"                # PR de release develop vers main
 ```
 
@@ -79,6 +79,9 @@ La relecture tourne à l'ouverture, au passage en prête et à chaque push d'une
 - **Vers `task/**`** : squash par le `release-agent` ou la session, sans accord humain, quand la CI est verte et que chaque remarque de `claude[bot]` a reçu un correctif ou une justification.
 - **Vers `develop`** : squash, accord explicite de Romain pour cette PR.
 - **Release `develop` vers `main`** : commit de merge (jamais de squash, il casserait l'histoire), accord explicite. `merge.sh` fait ensuite avancer `develop` sur ce commit, sans `--force` : `main` exige une branche à jour, la release suivante serait sinon refusée. C'est le seul push direct admis sur `develop`.
+- **Rattrapage `main` vers `develop`**, si `develop` a avancé pendant la release : PR fusionnée par un commit de merge, accord explicite.
+
+Dans tous les cas, `merge.sh` ne fusionne que le commit vérifié et exige un `ci` réussi sur la PR elle-même : celui du push de la branche ne suffit pas.
 
 Un déploiement dev en échec sur `develop` bloque la release : `merge.sh` exige tous les checks verts. C'est voulu, on ne met pas en production ce qui ne se déploie pas en dev.
 
