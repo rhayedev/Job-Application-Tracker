@@ -86,3 +86,42 @@ describe("toCandidatureResponse", () => {
     ]);
   });
 });
+
+describe("toCandidatureResponse (allowed actions)", () => {
+  const date = new Date("2026-06-01T00:00:00.000Z");
+
+  it("allows nothing on a final status", () => {
+    const application = buildApplication({ status: "rejected" });
+
+    const result = toCandidatureResponse(application);
+
+    expect(result.allowedNextStatuses).toEqual([]);
+    expect(result.canPlanFollowUp).toBe(false);
+  });
+
+  it("only allows an on_hold candidature to go back to where it came from", () => {
+    const application = buildApplication({
+      status: "on_hold",
+      history: [{ previousStatus: "hr_interview", newStatus: "on_hold", date }],
+    });
+
+    const result = toCandidatureResponse(application);
+
+    expect(result.allowedNextStatuses).toEqual(["hr_interview"]);
+    expect(result.canPlanFollowUp).toBe(false);
+  });
+
+  it("lists the next statuses of a candidature to contact, without any follow-up", () => {
+    const result = toCandidatureResponse(buildApplication({ status: "to_contact" }));
+
+    expect(result.allowedNextStatuses).toEqual(["offer_open", "application_sent", "withdrawn"]);
+    expect(result.canPlanFollowUp).toBe(false);
+  });
+
+  it("keeps the order of the domain and allows a follow-up once the application is sent", () => {
+    const result = toCandidatureResponse(buildApplication({ status: "application_sent" }));
+
+    expect(result.allowedNextStatuses).toEqual(["follow_up_sent", "hr_interview", "rejected", "on_hold", "withdrawn"]);
+    expect(result.canPlanFollowUp).toBe(true);
+  });
+});
