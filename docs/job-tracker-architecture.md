@@ -483,7 +483,7 @@ Deux relectures consultatives par Claude s'y ajoutent sur les PR du dépôt, jam
 
 Les deux environnements tournent sur le **même home server**, isolés l'un de l'autre par des réseaux Docker internes distincts (`prod-internal` / `dev-internal`) — la base de dev ne peut pas atteindre la base de prod et inversement. Un unique réseau `edge` (partagé) relie Caddy à tous les conteneurs d'apps des deux environnements pour le reverse proxy.
 
-`web-angular` n'a qu'un socle (démarrage, routes, page d'accueil) et n'est pas déployée : ses services Docker Compose et ses blocs Caddy existent déjà mais sont **commentés**, à activer quand l'app démarrera en Phase B.
+`web-angular` n'a qu'un socle (démarrage, routes, page d'accueil) et n'est pas déployée : ses blocs Caddy existent déjà mais sont **commentés**, son Dockerfile et ses services Docker Compose restent à écrire.
 
 ### CI (`ci.yml`) — sur GitHub-hosted runners
 
