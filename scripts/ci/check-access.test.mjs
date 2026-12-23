@@ -106,18 +106,28 @@ for (const file of ["docker-compose.dev.yml", "docker-compose.prod.yml"]) {
 test("deploy.yml : la dev ne démarre que si l'accès est protégé, sinon le tunnel est coupé", () => {
   const workflow = readFileSync(repoFile(".github/workflows/deploy.yml"), "utf8");
   const devJob = workflow.slice(workflow.indexOf("  deploy-dev:"));
-  const position = (text) => {
-    assert.ok(devJob.includes(text), `absent du job deploy-dev : ${text}`);
-    return devJob.indexOf(text);
-  };
-  const checkStep = position("scripts/ci/check-access.sh");
-  const stopTunnel = position("docker compose -f docker-compose.dev.yml stop cloudflared-dev");
-  const start = position("docker compose -f docker-compose.dev.yml up -d");
+  const steps = devJob.split(/^ {6}- /m).slice(1);
+  const code = (step) => step.replace(/^\s*#.*$/gm, "").trimEnd();
+  const checkIndex = steps.findIndex((step) => step.startsWith("name: Check public access"));
+  const startIndex = steps.findIndex((step) => /docker compose .*\bup\b/.test(step));
 
-  assert.ok(checkStep < stopTunnel && stopTunnel < start);
-  for (const app of ["next", "api"]) {
-    assert.ok(position(`dev-${app}-job-app-tracker.romainh-craft.com`) < stopTunnel);
-  }
+  assert.ok(checkIndex !== -1 && checkIndex < startIndex);
+  assert.doesNotMatch(devJob, /continue-on-error/);
+  // Comparée en entier : une condition, un `exit 1` perdu ou un `||` changé
+  // laisserait démarrer la dev sans protection. Le jeton factice permet de
+  // couper le tunnel même si le secret manque.
+  assert.equal(
+    code(steps[checkIndex]),
+    `name: Check public access requires authentication
+        run: |
+          scripts/ci/check-access.sh \\
+            dev-next-job-app-tracker.romainh-craft.com \\
+            dev-api-job-app-tracker.romainh-craft.com || {
+            CLOUDFLARE_TUNNEL_TOKEN=unused docker compose -f docker-compose.dev.yml stop cloudflared-dev
+            exit 1
+          }`,
+  );
+  for (const step of steps.slice(checkIndex, startIndex + 1)) assert.doesNotMatch(step, /^\s*if:/m);
 });
 
 test("plus de stack partagée entre les environnements", () => {
