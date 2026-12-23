@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  Body,
   Controller,
   Delete,
   Get,
@@ -20,19 +19,27 @@ import { GetJobApplicationUseCase } from "@job-tracker/core/application/use-case
 import { ListJobApplicationsUseCase } from "@job-tracker/core/application/use-cases/list-job-applications";
 import { PlanFollowUpUseCase } from "@job-tracker/core/application/use-cases/plan-follow-up";
 import { JobApplicationId } from "@job-tracker/core/domain/value-objects/job-application-id";
+import { ValidatedBody } from "../validation/validated-body";
 import { ChangeStatusDto } from "./dto/change-status.dto";
 import { CreateCandidatureDto } from "./dto/create-candidature.dto";
 import { PlanFollowUpDto } from "./dto/plan-follow-up.dto";
 import { toCandidatureResponse, type CandidatureResponse } from "./to-candidature-response";
 
 const NOT_FOUND_MESSAGE_PREFIX = "No job application found";
+const DOMAIN_ERROR_PREFIX = "Invalid ";
 
-function toHttpException(error: unknown): BadRequestException | NotFoundException {
-  const message = error instanceof Error ? error.message : "Unexpected error";
+/** Only a refusal by the application is the client's fault: anything else, such as a storage failure, stays a 500. */
+function toHttpException(error: unknown): unknown {
+  if (!(error instanceof Error)) {
+    return error;
+  }
 
-  return message.startsWith(NOT_FOUND_MESSAGE_PREFIX)
-    ? new NotFoundException(message)
-    : new BadRequestException(message);
+  const { message } = error;
+  if (message.startsWith(NOT_FOUND_MESSAGE_PREFIX)) {
+    return new NotFoundException(message);
+  }
+
+  return message.startsWith(DOMAIN_ERROR_PREFIX) ? new BadRequestException(message) : error;
 }
 
 function parseId(id: string): JobApplicationId {
@@ -58,16 +65,21 @@ export class CandidaturesController {
   @Post()
   @ApiOperation({ summary: "Crée une candidature" })
   @ApiResponse({ status: HttpStatus.CREATED })
-  async create(@Body() dto: CreateCandidatureDto): Promise<CandidatureResponse> {
+  async create(@ValidatedBody(CreateCandidatureDto) dto: CreateCandidatureDto): Promise<CandidatureResponse> {
     const { company, position, offerUrl, notes } = dto;
-    const application = await this.createUseCase.execute({
-      company,
-      position,
-      offerUrl: offerUrl ?? null,
-      notes: notes ?? "",
-    });
 
-    return toCandidatureResponse(application);
+    try {
+      const application = await this.createUseCase.execute({
+        company,
+        position,
+        offerUrl: offerUrl ?? null,
+        notes: notes ?? "",
+      });
+
+      return toCandidatureResponse(application);
+    } catch (error) {
+      throw toHttpException(error);
+    }
   }
 
   @Get()
@@ -95,7 +107,10 @@ export class CandidaturesController {
   @Patch(":id/status")
   @ApiOperation({ summary: "Change le statut d'une candidature" })
   @ApiParam({ name: "id" })
-  async changeStatus(@Param("id") id: string, @Body() dto: ChangeStatusDto): Promise<CandidatureResponse> {
+  async changeStatus(
+    @Param("id") id: string,
+    @ValidatedBody(ChangeStatusDto) dto: ChangeStatusDto,
+  ): Promise<CandidatureResponse> {
     const jobApplicationId = parseId(id);
 
     try {
@@ -110,7 +125,10 @@ export class CandidaturesController {
   @Patch(":id/follow-up")
   @ApiOperation({ summary: "Planifie une relance" })
   @ApiParam({ name: "id" })
-  async planFollowUp(@Param("id") id: string, @Body() dto: PlanFollowUpDto): Promise<CandidatureResponse> {
+  async planFollowUp(
+    @Param("id") id: string,
+    @ValidatedBody(PlanFollowUpDto) dto: PlanFollowUpDto,
+  ): Promise<CandidatureResponse> {
     const jobApplicationId = parseId(id);
 
     try {

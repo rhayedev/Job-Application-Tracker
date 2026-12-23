@@ -32,6 +32,7 @@ Conception complète : `docs/job-tracker-architecture.md`. Ce fichier ne résume
 ## Sécurité — rappels systématiques
 
 - Validation en deux couches : value objects du domaine (dernière ligne de défense) + DTOs/Server Actions en entrée. Le domaine ne fait jamais confiance à ce qui vient de l'extérieur.
+- `api-nest` : le corps d'une route se déclare avec `@ValidatedBody(Dto)` (conception § 10, vérifié par ESLint).
 - Jamais de valeur utilisateur brute dans un objet de requête MongoDB (pas de `collection.find(req.body)`).
 - CORS NestJS : origine explicite de `web-angular`, jamais de wildcard `*`.
 - Ne jamais logger le contenu du champ `notes` ni une chaîne de connexion MongoDB complète.

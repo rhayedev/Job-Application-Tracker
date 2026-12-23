@@ -19,6 +19,6 @@
       "@job-tracker/infrastructure/*": ["../../packages/infrastructure/src/*"]
     }
   },
-  "include": ["src"],
+  "include": ["src", "e2e"],
   "exclude": ["node_modules"]
 }

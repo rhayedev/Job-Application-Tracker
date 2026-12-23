@@ -19,6 +19,23 @@ function createParams(overrides: Partial<Parameters<typeof JobApplication.create
   };
 }
 
+const NON_TEXT_VALUES: Array<{ label: string; value: unknown }> = [
+  { label: "a number", value: 42 },
+  { label: "a boolean", value: false },
+  { label: "an object", value: { text: "private content" } },
+  { label: "an array", value: ["private content"] },
+];
+
+const INVALID_DATES: Array<{ label: string; value: unknown }> = [
+  { label: "an Invalid Date", value: new Date("not-a-date") },
+  { label: "a date string", value: "2026-07-01" },
+  { label: "a timestamp", value: 0 },
+];
+
+function urlOfLength(length: number): string {
+  return "https://example.com/".padEnd(length, "a");
+}
+
 const TERMINAL_STATUSES: ApplicationStatus[] = ["offer_received", "rejected", "withdrawn"];
 
 const VALID_TRANSITIONS: Array<{ from: ApplicationStatus; to: ApplicationStatus }> = [
@@ -100,6 +117,87 @@ describe("JobApplication", () => {
 
       expect(() => JobApplication.create(createParams({ applicationDate: future }), NOW)).toThrow();
     });
+
+    for (const { label, value } of INVALID_DATES) {
+      it(`rejects ${label} as applicationDate`, () => {
+        const params = createParams({ applicationDate: value as Date });
+
+        expect(() => JobApplication.create(params, NOW)).toThrow(
+          "Invalid JobApplication: applicationDate must be a valid date",
+        );
+      });
+    }
+
+    for (const { label, value } of INVALID_DATES) {
+      it(`rejects ${label} as the creation instant`, () => {
+        expect(() => JobApplication.create(createParams(), value as Date)).toThrow(
+          "Invalid JobApplication: now must be a valid date",
+        );
+      });
+    }
+
+    for (const field of ["position", "notes", "offerUrl"] as const) {
+      for (const { label, value } of NON_TEXT_VALUES) {
+        it(`rejects ${label} as ${field}`, () => {
+          const params = createParams({ [field]: value });
+
+          expect(() => JobApplication.create(params, NOW)).toThrow(`Invalid JobApplication: ${field} must be text`);
+        });
+      }
+    }
+
+    for (const value of [undefined, null]) {
+      it(`rejects ${value} as position, which is required`, () => {
+        const params = createParams({ position: value as unknown as string });
+
+        expect(() => JobApplication.create(params, NOW)).toThrow("Invalid JobApplication: position must be text");
+      });
+    }
+
+    it("rejects a position longer than 200 characters", () => {
+      const params = createParams({ position: "a".repeat(201) });
+
+      expect(() => JobApplication.create(params, NOW)).toThrow(
+        "Invalid JobApplication: position exceeds 200 characters",
+      );
+    });
+
+    it("rejects notes longer than 5000 characters, without quoting them in the error", () => {
+      const params = createParams({ notes: "private content ".repeat(400) });
+
+      // Exact message: `notes` must never leak through an error (CLAUDE.md, security section).
+      expect(() => JobApplication.create(params, NOW)).toThrow(
+        new Error("Invalid JobApplication: notes exceeds 5000 characters"),
+      );
+    });
+
+    it("rejects an offerUrl longer than 2048 characters", () => {
+      const params = createParams({ offerUrl: urlOfLength(2049) });
+
+      expect(() => JobApplication.create(params, NOW)).toThrow(
+        "Invalid JobApplication: offerUrl exceeds 2048 characters",
+      );
+    });
+
+    for (const offerUrl of [
+      "mailto:jobs@example.com",
+      "ht\ntps://example.com/offer",
+      "ftp://example.com/offer",
+      "//example.com/offer",
+      "example.com/offer",
+      "https:offer",
+      "https://",
+      "https://exa mple.com",
+      "https://example.com/of\nfer",
+      "https://example.com/of\tfer",
+      "https://example.com/of\u0000fer",
+    ]) {
+      it(`rejects ${JSON.stringify(offerUrl)} as offerUrl`, () => {
+        expect(() => JobApplication.create(createParams({ offerUrl }), NOW)).toThrow(
+          "Invalid JobApplication: offerUrl must be an http or https URL",
+        );
+      });
+    }
   });
 
   describe("create (valid cases)", () => {
@@ -124,6 +222,48 @@ describe("JobApplication", () => {
       const application = JobApplication.create(createParams({ applicationDate: null }), NOW);
 
       expect(application.applicationDate).toBeNull();
+    });
+
+    it("accepts texts of exactly the maximum length", () => {
+      const position = "a".repeat(200);
+      const notes = "a".repeat(5000);
+      const offerUrl = urlOfLength(2048);
+
+      const application = JobApplication.create(createParams({ position, notes, offerUrl }), NOW);
+
+      expect(application.position).toBe(position);
+      expect(application.notes).toBe(notes);
+      expect(application.offerUrl).toBe(offerUrl);
+    });
+
+    for (const offerUrl of ["http://example.com/offer", "HTTPS://example.com/offre?id=1#détail"]) {
+      it(`accepts ${offerUrl} as offerUrl, unchanged`, () => {
+        expect(JobApplication.create(createParams({ offerUrl }), NOW).offerUrl).toBe(offerUrl);
+      });
+    }
+
+    it("ignores the spaces around a pasted offerUrl", () => {
+      const application = JobApplication.create(createParams({ offerUrl: " https://example.com/offer\n" }), NOW);
+
+      expect(application.offerUrl).toBe("https://example.com/offer");
+    });
+
+    for (const offerUrl of [undefined, null, "", "   "]) {
+      it(`treats ${JSON.stringify(offerUrl)} as a missing offerUrl`, () => {
+        expect(JobApplication.create(createParams({ offerUrl }), NOW).offerUrl).toBeNull();
+      });
+    }
+
+    for (const notes of [undefined, null, ""]) {
+      it(`treats ${JSON.stringify(notes)} as empty notes`, () => {
+        expect(JobApplication.create(createParams({ notes: notes as string }), NOW).notes).toBe("");
+      });
+    }
+
+    it("accepts notes spanning several lines", () => {
+      const notes = "First call\n\tCallback on Monday";
+
+      expect(JobApplication.create(createParams({ notes }), NOW).notes).toBe(notes);
     });
 
     it("starts with a null nextFollowUp", () => {
@@ -153,6 +293,16 @@ describe("JobApplication", () => {
 
       expect(() => application.changeStatus("to_contact", NOW)).toThrow();
     });
+
+    for (const { label, value } of INVALID_DATES) {
+      it(`rejects ${label} as the instant of the change`, () => {
+        const application = JobApplication.create(createParams(), NOW);
+
+        expect(() => application.changeStatus("application_sent", value as Date)).toThrow(
+          "Invalid JobApplication: now must be a valid date",
+        );
+      });
+    }
   });
 
   describe("changeStatus (valid cases)", () => {
@@ -234,6 +384,16 @@ describe("JobApplication", () => {
         const application = moveTo(status);
 
         expect(() => application.planFollowUp(new Date("2026-07-10T00:00:00.000Z"))).toThrow();
+      });
+    }
+
+    for (const { label, value } of [...INVALID_DATES, { label: "null", value: null }]) {
+      it(`rejects ${label}`, () => {
+        const application = moveTo("application_sent");
+
+        expect(() => application.planFollowUp(value as Date)).toThrow(
+          "Invalid JobApplication: nextFollowUp must be a valid date",
+        );
       });
     }
   });
@@ -352,6 +512,26 @@ describe("JobApplication", () => {
 
       expect(application.status).toBe("hr_interview");
       expect(application.history).toEqual(snapshot.history);
+    });
+
+    it("keeps stored data that no longer meets the creation limits readable and movable", () => {
+      const snapshot: JobApplicationSnapshot = {
+        id: JobApplicationId.generate(),
+        company: CompanyName.from("Acme Corp"),
+        position: "a".repeat(201),
+        status: "to_contact",
+        applicationDate: null,
+        nextFollowUp: null,
+        offerUrl: "example.com/offer",
+        notes: "a".repeat(5001),
+        history: [],
+      };
+
+      const application = JobApplication.reconstitute(snapshot).changeStatus("offer_open", NOW);
+
+      expect(application.position).toBe(snapshot.position);
+      expect(application.offerUrl).toBe(snapshot.offerUrl);
+      expect(application.notes).toBe(snapshot.notes);
     });
   });
 });

@@ -1,20 +1,21 @@
 import "./load-env";
 import "reflect-metadata";
-import { ValidationPipe } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
-import helmet from "helmet";
 import { AppModule } from "./app.module";
+import { configureApp } from "./configure-app";
 import { env } from "./env";
 
 const SWAGGER_PATH = "api-docs";
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    // Nest would also accept forms: `configureApp` declares the only parser.
+    bodyParser: false,
+  });
 
-  app.use(helmet());
-  app.enableCors({ origin: env.webAngularOrigin });
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+  configureApp(app);
 
   if (!env.isProduction) {
     const config = new DocumentBuilder().setTitle("Job Tracker API").setVersion("1.0").build();

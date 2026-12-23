@@ -406,8 +406,10 @@ Pas d'auth pour le MVP ne veut pas dire pas de sécurité. Voici ce qui s'appliq
 
 Deux couches, pas une seule :
 
-1. **Domaine** — les value objects (`NomEntreprise`, etc.) rejettent déjà les valeurs invalides à la construction. À étendre avec des limites de longueur et un refus des caractères de contrôle, pas seulement "non vide"
+1. **Domaine** — les value objects (`NomEntreprise`, etc.) et `JobApplication.create` rejettent les valeurs invalides à la construction : texte exigé, entreprise et poste de 200 caractères au plus, notes de 5 000, lien d'offre de 2 048 en http(s), dates valides. Le nom de l'entreprise et le lien refusent aussi les caractères de contrôle. `reconstitute` ne valide pas : une donnée déjà enregistrée reste lisible
 2. **Adapters d'entrée** — les Server Actions (Next.js) et les DTOs NestJS (avec `class-validator`) valident la forme des données **avant** qu'elles atteignent le domaine. Le domaine ne doit jamais faire confiance à ce qui vient de l'extérieur, même si l'adapter a déjà validé — la validation domaine reste la dernière ligne de défense.
+
+Dans `api-nest`, le DTO de chaque corps se déclare avec `@ValidatedBody(Dto)`, en JSON seulement. ESLint le vérifie, partout sauf dans `src/validation/validated-body.ts` ; `e2e/` teste l'API lancée par `pnpm start`, comme en déploiement.
 
 Ces deux couches se testent en TDD comme le reste : cas invalides d'abord (chaîne vide, trop longue, caractères suspects), cas valides ensuite.
 
@@ -437,6 +439,8 @@ Le frontend Angular consomme l'API NestJS via HTTP (décision de la section 6) �
 ### Limitation de débit (rate limiting)
 
 Même sans authentification, une API ouverte sans limite est un vecteur d'abus (spam de création de candidatures, déni de service basique). NestJS propose un module de throttling prêt à l'emploi (`@nestjs/throttler`) — quelques lignes suffisent pour un MVP.
+
+La limite est de 20 requêtes par minute, par route et par visiteur. L'adresse du visiteur vient du reverse proxy (`trust proxy`, dans `configure-app.ts`) : revoir ce réglage si un autre proxy est ajouté devant Caddy.
 
 ### Dépendances
 
