@@ -607,6 +607,23 @@ for (const [label, before] of [
   });
 }
 
+test("wait-checks.sh, un check rouge et un autre en attente : sort 1 sans attendre le second", () => {
+  const { status, stdout, calls } = waitChecks(
+    steps({ checks: [check("ci", "fail"), check("deploy-dev", "pending", "push")] }, green),
+    ["0"],
+  );
+  assert.equal(status, 1);
+  assert.equal(checksCalls(calls), 1);
+  assert.match(stdout, /au moins un check a échoué/);
+});
+
+// Attente réelle de quelques secondes : le délai se mesure à l'horloge.
+test("wait-checks.sh, push pendant l'attente : le délai repart de la dernière lecture où ci existait", () => {
+  const running = { checks: [check("ci", "pending")] };
+  const { status, stderr } = waitChecks(steps(...Array(4).fill(running), { checks: [] }, green), ["1", "3"]);
+  assert.equal(status, 0, stderr);
+});
+
 test("PR de release, checks de push et de PR mêlés : wait-checks.sh sort 0, merge.sh merge", () => {
   const env = { FAKE_CHECKS: JSON.stringify(releaseChecks) };
   assert.equal(waitChecks(env).status, 0);
