@@ -103,6 +103,23 @@ for (const file of ["docker-compose.dev.yml", "docker-compose.prod.yml"]) {
   });
 }
 
+test("deploy.yml : la dev ne démarre que si l'accès est protégé, sinon le tunnel est coupé", () => {
+  const workflow = readFileSync(repoFile(".github/workflows/deploy.yml"), "utf8");
+  const devJob = workflow.slice(workflow.indexOf("  deploy-dev:"));
+  const position = (text) => {
+    assert.ok(devJob.includes(text), `absent du job deploy-dev : ${text}`);
+    return devJob.indexOf(text);
+  };
+  const checkStep = position("scripts/ci/check-access.sh");
+  const stopTunnel = position("docker compose -f docker-compose.dev.yml stop cloudflared-dev");
+  const start = position("docker compose -f docker-compose.dev.yml up -d");
+
+  assert.ok(checkStep < stopTunnel && stopTunnel < start);
+  for (const app of ["next", "api"]) {
+    assert.ok(position(`dev-${app}-job-app-tracker.romainh-craft.com`) < stopTunnel);
+  }
+});
+
 test("plus de stack partagée entre les environnements", () => {
   assert.equal(existsSync(repoFile("docker-compose.edge.yml")), false);
 });
