@@ -16,10 +16,12 @@ export type CandidatureResponse = {
   offerUrl: string | null;
   notes: string;
   history: CandidatureHistoryEntryResponse[];
+  allowedNextStatuses: ApplicationStatus[];
+  canPlanFollowUp: boolean;
 };
 
 export function toCandidatureResponse(application: JobApplication): CandidatureResponse {
-  const { position, status, offerUrl, notes, applicationDate, nextFollowUp, history } = application;
+  const { position, status, offerUrl, notes, applicationDate, nextFollowUp, history, canPlanFollowUp } = application;
 
   return {
     id: application.id.toString(),
@@ -35,5 +37,7 @@ export function toCandidatureResponse(application: JobApplication): CandidatureR
       newStatus,
       date: date.toISOString(),
     })),
+    allowedNextStatuses: application.allowedNextStatuses(),
+    canPlanFollowUp,
   };
 }
