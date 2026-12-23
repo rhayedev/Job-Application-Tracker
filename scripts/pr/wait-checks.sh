@@ -9,9 +9,10 @@
 # - 0 si tout est vert (les checks « skipping » comptent comme verts), dont
 #   un check ci réussi pour la PR (événement pull_request) : juste après
 #   l'ouverture, seul celui du push de la branche peut exister ;
-# - 1 si un check a échoué (message sur stdout), ou s'il est impossible de
-#   conclure (message sur stderr) : ci de la PR sauté, ou pas encore apparu
-#   après le délai donné, compté depuis le lancement ; ou gh en panne trois
+# - 1 dès qu'un check a échoué (message sur stdout), ou s'il est impossible
+#   de conclure (message sur stderr) : ci de la PR sauté, ou absent plus
+#   longtemps que le délai donné, compté depuis le lancement ou depuis la
+#   dernière lecture où il existait ; ou gh en panne trois
 #   fois de suite, son erreur est affichée ;
 # - 2 si tout est vert mais qu'une relecture ne s'est pas exécutée
 #   (claude-code-action saute une PR dont le workflow diffère de celui de
@@ -64,6 +65,7 @@ read_checks() {
   fi
 }
 failures=0
+last_seen=0
 while true; do
   if ! read_checks; then
     failures=$((failures + 1))
@@ -83,10 +85,11 @@ while true; do
   # État du check ci de la PR, « absent » tant que GitHub ne l'a pas créé.
   pr_ci="$(jq -r 'map(select(.name=="ci" and .event=="pull_request") | .bucket)
     | if any(.=="pass") then "pass" else .[0] // "absent" end' <<<"$checks")"
+  # Un échec suffit à conclure : un autre check peut attendre un runner éteint.
+  if jq -e 'any(.bucket!="pass" and .bucket!="skipping" and .bucket!="pending")' <<<"$checks" >/dev/null; then
+    echo "PR #$pr : au moins un check a échoué"; exit 1
+  fi
   if jq -e 'length > 0 and all(.bucket!="pending")' <<<"$checks" >/dev/null; then
-    if jq -e 'any(.bucket!="pass" and .bucket!="skipping")' <<<"$checks" >/dev/null; then
-      echo "PR #$pr : au moins un check a échoué"; exit 1
-    fi
     if [[ "$pr_ci" == "skipping" ]]; then
       echo "PR #$pr : check ci de la PR sauté, rien ne prouve qu'elle est verte" >&2; exit 1
     fi
@@ -99,7 +102,10 @@ while true; do
       echo "PR #$pr : tous les checks sont verts"; exit 0
     fi
   fi
-  if [[ "$pr_ci" == "absent" ]] && ((SECONDS >= appear_limit)); then
+  # Un push pendant l'attente fait disparaître ci le temps que GitHub le recrée.
+  if [[ "$pr_ci" != "absent" ]]; then
+    last_seen=$SECONDS
+  elif ((SECONDS - last_seen >= appear_limit)); then
     only_push=""
     if jq -e 'any(.name=="ci")' <<<"$checks" >/dev/null; then only_push=" (seul le ci du push existe)"; fi
     echo "PR #$pr : aucun check ci de la PR après $appear_limit s$only_push. PR en conflit avec sa base, ou run en attente d'approbation ?" >&2
